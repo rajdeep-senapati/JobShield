@@ -1,14 +1,35 @@
+import json
 import time
+from typing import Any, Dict, List, Optional, TypedDict
+
 import requests
-from typing import TypedDict, List, Dict, Any
-import numpy as np
-from pydantic import BaseModel, Field
-from rank_bm25 import BM25Okapi
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.metrics.pairwise import cosine_similarity
 from ddgs import DDGS
 from langchain_groq import ChatGroq
-from langgraph.graph import StateGraph, END
+from langgraph.graph import END, START, StateGraph
+from pydantic import BaseModel, Field
+
+from analysis.analyzer import _filter_reasoning
+from matching.evidence import validate_evidence
+from matching.observability import (
+    extract_provider_token_usage,
+    finalize_pipeline_telemetry,
+    generate_request_id,
+    record_node_execution,
+    redact_sensitive_text,
+)
+from matching.retriever import RetrievalResult, RetrieverConfig, retrieve_resume_chunks
+from matching.schemas import (
+    EvidenceValidationResult,
+    GapItem,
+    ReasoningOutput,
+    RecommendationItem,
+    RetrievedChunk,
+    StrengthItem,
+    WebSource,
+    WebVerificationResult,
+    normalize_reasoning_dict,
+)
+
 
 # --------------------------------------------------
 # DYNAMIC GROQ MODEL RESOLVER (Zero Deprecation Breakage)
@@ -57,85 +78,175 @@ def resolve_groq_models(api_key: str) -> tuple[str, str]:
 
 
 # --------------------------------------------------
-# STRUCTURED OUTPUT SCHEMAS (Matches your UI contract)
+# LANGGRAPH SHARED STATE & DEFAULTS
 # --------------------------------------------------
 
 
-class StrengthItem(BaseModel):
-    point: str = Field(description="Clear strength matching the role")
-    evidence: str = Field(
-        description="Exact quote or concrete proof from the retrieved resume chunks"
-    )
-
-
-class GapItem(BaseModel):
-    point: str = Field(description="Missing skill or experience gap")
-    job_requirement: str = Field(description="Specific requirement from the JD")
-
-
-class ReasoningOutput(BaseModel):
-    match_score: int = Field(
-        ge=0, le=100, description="ATS & role fit score from 0 to 100"
-    )
-    match_summary: str = Field(
-        description="2-3 sentence executive summary of candidate fit"
-    )
-    strengths: List[StrengthItem] = Field(default_factory=list)
-    gaps: List[GapItem] = Field(default_factory=list)
-    why_this_matches: List[str] = Field(default_factory=list)
-    resume_improvements: List[str] = Field(default_factory=list)
-    things_to_consider: List[str] = Field(default_factory=list)
-
-
-# --------------------------------------------------
-# LANGGRAPH SHARED STATE
-# --------------------------------------------------
-
-
-class JobShieldState(TypedDict):
+class JobShieldState(TypedDict, total=False):
+    request_id: str
     resume_text: str
     job_text: str
     company_name: str
     risk_result: Dict[str, Any]
     web_verification: str
+    web_verification_details: Dict[str, Any]
     retrieved_chunks: List[str]
+    retrieved_chunk_records: List[Dict[str, Any]]
     reasoning: Dict[str, Any]
+    evidence_validation: Dict[str, Any]
+    insufficient_evidence_warning: str
+    routing_decisions: List[str]
+    retry_count: int
+    max_retries: int
+    errors: List[str]
     agent_trace: List[str]
     telemetry: Dict[str, Any]
 
 
+def build_initial_state(
+    resume_text: str,
+    job_text: str,
+    company_name: str = "",
+    risk_result: Optional[Dict[str, Any]] = None,
+    max_retries: int = 2,
+) -> JobShieldState:
+    """Creates a safe initial JobShieldState with explicit defaults."""
+    return {
+        "request_id": generate_request_id(),
+        "resume_text": resume_text or "",
+        "job_text": job_text or "",
+        "company_name": company_name or "",
+        "risk_result": risk_result or {},
+        "web_verification": "",
+        "web_verification_details": {},
+        "retrieved_chunks": [],
+        "retrieved_chunk_records": [],
+        "reasoning": {},
+        "evidence_validation": {},
+        "insufficient_evidence_warning": "",
+        "routing_decisions": [],
+        "retry_count": 0,
+        "max_retries": max(0, int(max_retries)),
+        "errors": [],
+        "agent_trace": [],
+        "telemetry": {},
+    }
+
+
+def _default_web_verification(company: str = "") -> tuple[str, Dict[str, Any]]:
+    if not company:
+        summary = "No company name provided; external web verification skipped."
+        details = WebVerificationResult(
+            company_name="",
+            verification_status="skipped",
+            summary=summary,
+            sources=[],
+        ).model_dump()
+        return summary, details
+
+    summary = f"Could not verify '{company}' from public search results."
+    details = WebVerificationResult(
+        company_name=company,
+        verification_status="could_not_verify",
+        summary=summary,
+        sources=[],
+    ).model_dump()
+    return summary, details
+
+
 # --------------------------------------------------
-# HYBRID RAG RETRIEVER (BM25 + Cosine Similarity RRF)
+# DETERMINISTIC ROUTING FUNCTIONS
 # --------------------------------------------------
 
 
-def hybrid_retrieve_chunks(resume_text: str, query: str, top_k: int = 5) -> List[str]:
-    """Retrieves top-k resume chunks using Reciprocal Rank Fusion over BM25 + TF-IDF Cosine."""
-    chunks = [c.strip() for c in resume_text.split("\n\n") if len(c.strip()) > 25]
-    if len(chunks) <= top_k:
-        return chunks
+def route_company_verification(state: JobShieldState) -> str:
+    """Route to web_verifier only when a non-empty company name is provided."""
+    company = str(state.get("company_name") or "").strip()
+    if company:
+        return "web_verifier"
+    return "hybrid_rag_matcher"
 
-    # 1. Sparse Lexical Retrieval (BM25)
-    tokenized_corpus = [doc.lower().split() for doc in chunks]
-    bm25 = BM25Okapi(tokenized_corpus)
-    bm25_scores = bm25.get_scores(query.lower().split())
-    bm25_ranks = np.argsort(bm25_scores)[::-1]
 
-    # 2. Dense-style Vector Retrieval (TF-IDF Cosine)
-    vectorizer = TfidfVectorizer(stop_words="english")
-    tfidf_matrix = vectorizer.fit_transform(chunks + [query])
-    cos_scores = cosine_similarity(tfidf_matrix[-1], tfidf_matrix[:-1]).flatten()
-    cos_ranks = np.argsort(cos_scores)[::-1]
+def route_after_evidence_validation(state: JobShieldState) -> str:
+    """Route to critic_refiner only when evidence is sufficient and review is needed."""
+    validation = state.get("evidence_validation") or {}
+    if not validation.get("is_sufficient", False):
+        return "finalize_report"
+    if validation.get("requires_critic_review", False):
+        return "critic_refiner"
+    return "finalize_report"
 
-    # 3. Reciprocal Rank Fusion (RRF)
-    rrf: Dict[int, float] = {}
-    for rank, idx in enumerate(bm25_ranks):
-        rrf[idx] = rrf.get(idx, 0.0) + 1.0 / (60 + rank)
-    for rank, idx in enumerate(cos_ranks):
-        rrf[idx] = rrf.get(idx, 0.0) + 1.0 / (60 + rank)
 
-    top_indices = sorted(rrf, key=rrf.get, reverse=True)[:top_k]
-    return [chunks[i] for i in top_indices]
+# --------------------------------------------------
+# HYBRID RAG RETRIEVER (BM25 + Dense / TF-IDF RRF)
+# --------------------------------------------------
+
+
+def hybrid_retrieve_chunks(
+    resume_text: str,
+    query: str,
+    top_k: int = 5,
+    config: Optional[RetrieverConfig] = None,
+    return_metadata: bool = False,
+) -> List[Any]:
+    """Retrieves top-k resume chunks (texts or metadata dicts with chunk_id) using Hybrid RAG."""
+    cfg = (
+        config.model_copy(update={"top_k": top_k})
+        if config
+        else RetrieverConfig(top_k=top_k)
+    )
+    result = retrieve_resume_chunks(resume_text, query, config=cfg)
+    if return_metadata:
+        return [chunk.model_dump() for chunk in result.chunks]
+    return [chunk.text for chunk in result.chunks]
+
+
+# --------------------------------------------------
+# INTERNAL HELPERS
+# --------------------------------------------------
+
+
+class _CriticOutput(BaseModel):
+    recommendations: List[RecommendationItem] = Field(default_factory=list)
+
+
+def _extract_json_dict(raw_text: str) -> Dict[str, Any]:
+    if not raw_text or not raw_text.strip():
+        raise ValueError("Model returned an empty response.")
+    start = raw_text.find("{")
+    if start == -1:
+        raise ValueError("Model output did not contain a JSON object.")
+    decoder = json.JSONDecoder()
+    obj, _ = decoder.raw_decode(raw_text[start:])
+    if not isinstance(obj, dict):
+        raise ValueError("Decoded JSON value is not an object.")
+    return obj
+
+
+def _safe_error_message(exc: Exception) -> str:
+    return redact_sensitive_text(f"{type(exc).__name__}: {exc}", max_len=180)
+
+
+def _invoke_structured_with_usage(
+    llm_client: Any, schema_cls: Any, prompt: str
+) -> tuple[Any, Dict[str, Any]]:
+    """
+    Invokes with_structured_output, requesting raw AIMessage when supported so
+    real provider token usage can be extracted without fabrication.
+    """
+    try:
+        runnable = llm_client.with_structured_output(schema_cls, include_raw=True)
+        out = runnable.invoke(prompt)
+        if isinstance(out, dict) and "parsed" in out:
+            if out.get("parsing_error"):
+                raise ValueError(str(out["parsing_error"]))
+            usage = extract_provider_token_usage(out.get("raw"))
+            return out["parsed"], usage
+        return out, extract_provider_token_usage(out)
+    except TypeError:
+        runnable = llm_client.with_structured_output(schema_cls)
+        out = runnable.invoke(prompt)
+        return out, extract_provider_token_usage(out)
 
 
 # --------------------------------------------------
@@ -143,158 +254,756 @@ def hybrid_retrieve_chunks(resume_text: str, query: str, top_k: int = 5) -> List
 # --------------------------------------------------
 
 
-def build_jobshield_graph(api_key: str):
-    fast_model_id, smart_model_id = resolve_groq_models(api_key)
+def build_jobshield_graph(
+    api_key: str,
+    *,
+    fast_llm: Any = None,
+    smart_llm: Any = None,
+    max_retries: int = 2,
+    retriever_config: Optional[RetrieverConfig] = None,
+):
+    if not (api_key and str(api_key).strip()) and (
+        fast_llm is None or smart_llm is None
+    ):
+        raise ValueError(
+            "GROQ_API_KEY is required to build the JobShield LangGraph pipeline."
+        )
 
-    fast_llm = ChatGroq(api_key=api_key, model=fast_model_id, temperature=0.1)
-    smart_llm = ChatGroq(api_key=api_key, model=smart_model_id, temperature=0.15)
-    structured_matcher = smart_llm.with_structured_output(ReasoningOutput)
+    if fast_llm is None or smart_llm is None:
+        fast_model_id, smart_model_id = resolve_groq_models(api_key)
+        if fast_llm is None:
+            fast_llm = ChatGroq(
+                api_key=api_key, model=fast_model_id, temperature=0.1
+            )
+        if smart_llm is None:
+            smart_llm = ChatGroq(
+                api_key=api_key, model=smart_model_id, temperature=0.15
+            )
+    else:
+        fast_model_id = getattr(
+            fast_llm, "model_name", getattr(fast_llm, "model", "custom-fast")
+        )
+        smart_model_id = getattr(
+            smart_llm, "model_name", getattr(smart_llm, "model", "custom-smart")
+        )
 
-    # NODE 1: Live Web Verification Agent (Tool Use)
-    def web_verifier_node(state: JobShieldState):
-        t0 = time.time()
+    # NODE 1: Conditional Live Web Verification Agent
+    def web_verifier_node(state: JobShieldState) -> Dict[str, Any]:
+        t0 = time.perf_counter()
+        request_id = state.get("request_id") or generate_request_id()
         trace = list(state.get("agent_trace", []))
         telemetry = dict(state.get("telemetry", {}))
-        company = state.get("company_name", "").strip()
+        routing = list(state.get("routing_decisions", []))
+        errors = list(state.get("errors", []))
+        company = str(state.get("company_name") or "").strip()
 
-        snippets = []
-        if company:
-            try:
-                results = DDGS().text(
-                    f"{company} company careers reviews legitimacy", max_results=3
+        routing.append("company_verification:executed")
+
+        if not company:
+            summary, details = _default_web_verification("")
+            dur_ms = (time.perf_counter() - t0) * 1000.0
+            telemetry = record_node_execution(
+                telemetry,
+                node="web_verifier",
+                status="skipped",
+                duration_ms=dur_ms,
+                model="deterministic",
+            )
+            trace.append(
+                f"⏭️ **Agent 1 — Web Verifier** (skipped: no company name provided) · `{dur_ms / 1000:.2f}s`"
+            )
+            return {
+                "request_id": request_id,
+                "web_verification": summary,
+                "web_verification_details": details,
+                "routing_decisions": routing,
+                "agent_trace": trace,
+                "telemetry": telemetry,
+                "errors": errors,
+            }
+
+        sources: List[WebSource] = []
+        search_error = ""
+        try:
+            results = DDGS().text(
+                f"{company} company careers reviews legitimacy", max_results=3
+            )
+            for item in results or []:
+                title = str(item.get("title") or "").strip()
+                url = str(item.get("href") or item.get("url") or "").strip()
+                body = str(item.get("body") or item.get("snippet") or "").strip()
+                if title or body or url:
+                    sources.append(
+                        WebSource(
+                            source_title=title or "Search Result",
+                            source_url=url,
+                            evidence_snippet=body,
+                            verification_status="retrieved",
+                        )
+                    )
+        except Exception as exc:
+            search_error = _safe_error_message(exc)
+            errors.append(f"web_verifier_search: {search_error}")
+
+        if not sources:
+            summary = (
+                f"Could not verify '{company}' from public search results"
+                + (
+                    " (search unavailable)."
+                    if search_error
+                    else " (no matching sources found)."
                 )
-                snippets = [
-                    f"- {r.get('title', '')}: {r.get('body', '')}" for r in results
-                ]
-            except Exception:
-                snippets = [
-                    "Live web lookup skipped (rate limit); relying on heuristic risk signals."
-                ]
+            )
+            details = WebVerificationResult(
+                company_name=company,
+                verification_status="error" if search_error else "could_not_verify",
+                summary=summary,
+                sources=[],
+            ).model_dump()
+            dur_ms = (time.perf_counter() - t0) * 1000.0
+            telemetry = record_node_execution(
+                telemetry,
+                node="web_verifier",
+                status="error" if search_error else "could_not_verify",
+                duration_ms=dur_ms,
+                model="deterministic",
+                extra={"sources_found": 0},
+            )
+            trace.append(
+                f"⚠️ **Agent 1 — Web Verifier** (no verifiable web sources found) · `{dur_ms / 1000:.2f}s`"
+            )
+            return {
+                "request_id": request_id,
+                "web_verification": summary,
+                "web_verification_details": details,
+                "routing_decisions": routing,
+                "agent_trace": trace,
+                "telemetry": telemetry,
+                "errors": errors,
+            }
 
-        evidence = (
-            "\n".join(snippets) if snippets else "No external company name supplied."
-        )
+        evidence_lines = [
+            f"- Title: {s.source_title} | URL: {s.source_url or 'N/A'} | Snippet: {s.evidence_snippet}"
+            for s in sources
+        ]
         prompt = (
-            f"Verify company legitimacy in 2 concise sentences based on web evidence and heuristic risk score "
-            f"({state.get('risk_result', {}).get('risk_score', 0)}/100).\n"
-            f"Company: {company or 'Not specified'}\nWeb Evidence:\n{evidence}\n"
-            f"JD Snippet:\n{state['job_text'][:800]}"
+            "Summarize the public web search snippets below in 2 concise sentences alongside the heuristic risk score "
+            f"({state.get('risk_result', {}).get('risk_score', 0)}/100). "
+            "Do NOT claim independent certification of employer legitimacy—describe only what the retrieved snippets show.\n"
+            f"Company: {company}\nWeb Snippets:\n"
+            + "\n".join(evidence_lines)
+            + f"\nJD Snippet:\n{str(state.get('job_text') or '')[:800]}"
         )
-        res = fast_llm.invoke(prompt)
-        tokens = res.response_metadata.get("token_usage", {}).get("total_tokens", 320)
 
-        telemetry["tokens"] = telemetry.get("tokens", 0) + tokens
+        summary_text = ""
+        usage = extract_provider_token_usage(None)
+        node_status = "executed"
+        try:
+            res = fast_llm.invoke(prompt)
+            summary_text = str(getattr(res, "content", res) or "").strip()
+            usage = extract_provider_token_usage(res)
+        except Exception as exc:
+            node_status = "fallback"
+            errors.append(f"web_verifier_llm: {_safe_error_message(exc)}")
+            summary_text = (
+                f"Retrieved {len(sources)} public search snippet(s) for '{company}', "
+                "but LLM summarization failed; inspect raw sources below."
+            )
+
+        details = WebVerificationResult(
+            company_name=company,
+            verification_status="sources_found",
+            summary=summary_text,
+            sources=sources,
+        ).model_dump()
+
+        dur_ms = (time.perf_counter() - t0) * 1000.0
+        telemetry = record_node_execution(
+            telemetry,
+            node="web_verifier",
+            status=node_status,
+            duration_ms=dur_ms,
+            model=fast_model_id,
+            token_usage=usage,
+            extra={"sources_found": len(sources)},
+        )
         trace.append(
-            f"✅ **Agent 1 — Web Verifier** (`{fast_model_id}` + DuckDuckGo Search) · `{time.time() - t0:.2f}s`"
+            f"✅ **Agent 1 — Web Verifier** (`{fast_model_id}` + {len(sources)} web source(s)) · `{dur_ms / 1000:.2f}s`"
         )
 
         return {
-            "web_verification": res.content,
+            "request_id": request_id,
+            "web_verification": summary_text,
+            "web_verification_details": details,
+            "routing_decisions": routing,
             "agent_trace": trace,
             "telemetry": telemetry,
+            "errors": errors,
         }
 
     # NODE 2: Hybrid RAG Retriever + Grounded ATS Matcher Agent
-    def hybrid_rag_matcher_node(state: JobShieldState):
-        t0 = time.time()
-        trace = list(state["agent_trace"])
-        telemetry = dict(state["telemetry"])
+    def hybrid_rag_matcher_node(state: JobShieldState) -> Dict[str, Any]:
+        t0 = time.perf_counter()
+        request_id = state.get("request_id") or generate_request_id()
+        trace = list(state.get("agent_trace", []))
+        telemetry = dict(state.get("telemetry", {}))
+        routing = list(state.get("routing_decisions", []))
+        errors = list(state.get("errors", []))
+        retry_count = int(state.get("retry_count", 0))
+        node_max_retries = int(state.get("max_retries", max_retries))
 
-        retrieved = hybrid_retrieve_chunks(
-            state["resume_text"], state["job_text"], top_k=5
+        web_verification = state.get("web_verification") or ""
+        web_details = state.get("web_verification_details") or {}
+        if not web_verification:
+            web_verification, web_details = _default_web_verification(
+                str(state.get("company_name") or "").strip()
+            )
+            if "company_verification:executed" not in routing:
+                routing.append("company_verification:skipped")
+                telemetry = record_node_execution(
+                    telemetry,
+                    node="web_verifier",
+                    status="skipped",
+                    duration_ms=0.0,
+                    model="deterministic",
+                )
+                trace.append(
+                    "⏭️ **Agent 1 — Web Verifier** (skipped: no company name supplied)"
+                )
+
+        resume_text = str(state.get("resume_text") or "")
+        job_text = str(state.get("job_text") or "")
+
+        ret_cfg = retriever_config or RetrieverConfig(top_k=5)
+        retrieval_res: RetrievalResult = retrieve_resume_chunks(
+            resume_text, job_text, config=ret_cfg
         )
-        grounded_context = "\n\n---\n\n".join(retrieved)
+        retrieval_duration_ms = retrieval_res.duration_ms
+        chunk_records = [c.model_dump() for c in retrieval_res.chunks]
+        retrieved = [c.text for c in retrieval_res.chunks]
 
+        telemetry["retrieval_mode"] = retrieval_res.mode
+        telemetry["dense_retrieval_used"] = retrieval_res.dense_used
+        telemetry["dense_fallback_used"] = retrieval_res.fallback_used
+        if retrieval_res.fallback_reason:
+            telemetry["dense_fallback_reason"] = redact_sensitive_text(
+                retrieval_res.fallback_reason
+            )
+        telemetry["retrieval_duration_ms"] = retrieval_duration_ms
+        telemetry["retrieved_chunk_count"] = len(chunk_records)
+
+        if not chunk_records:
+            warning = (
+                "No usable resume chunks could be retrieved from the uploaded resume; "
+                "skipping LLM matching to prevent ungrounded suggestions."
+            )
+            empty_reasoning = ReasoningOutput(
+                match_score=0,
+                match_summary=warning,
+                strengths=[],
+                gaps=[],
+                why_this_matches=[],
+                recommendations=[],
+                resume_improvements=[],
+                things_to_consider=[
+                    "Upload a text-readable PDF or DOCX resume with clear sections."
+                ],
+                evidence_status="insufficient_evidence",
+                insufficient_evidence_warning=warning,
+            ).model_dump()
+            empty_reasoning["_model"] = "LangGraph (skipped: no chunks)"
+            telemetry["token_savings_pct"] = 0
+            dur_ms = (time.perf_counter() - t0) * 1000.0
+            telemetry = record_node_execution(
+                telemetry,
+                node="hybrid_rag_matcher",
+                status="skipped_no_chunks",
+                duration_ms=dur_ms,
+                model="deterministic",
+                extra={"retrieved_chunks": 0},
+            )
+            trace.append(
+                f"⚠️ **Agent 2 — Hybrid RAG Matcher** (0 chunks retrieved; bypassed LLM) · `{dur_ms / 1000:.2f}s`"
+            )
+            return {
+                "request_id": request_id,
+                "web_verification": web_verification,
+                "web_verification_details": web_details,
+                "retrieved_chunks": [],
+                "retrieved_chunk_records": [],
+                "reasoning": empty_reasoning,
+                "routing_decisions": routing,
+                "retry_count": retry_count,
+                "max_retries": node_max_retries,
+                "errors": errors,
+                "agent_trace": trace,
+                "telemetry": telemetry,
+            }
+
+        formatted_chunks = [
+            f"[{rec['chunk_id']}] ({rec['section']}): {rec['text']}"
+            for rec in chunk_records
+        ]
+        grounded_context = "\n\n---\n\n".join(formatted_chunks)
+        raw_context_len = sum(len(rec["text"]) for rec in chunk_records)
         saved_pct = max(
             0,
-            int((1 - len(grounded_context) / max(len(state["resume_text"]), 1)) * 100),
+            int((1 - raw_context_len / max(len(resume_text), 1)) * 100),
         )
 
         prompt = (
-            f"You are an expert ATS & Technical Hiring Evaluator. Evaluate the candidate STRICTLY using "
-            f"the retrieved resume chunks below—do NOT invent experience.\n\n"
-            f"### Live Web & Risk Context:\n{state['web_verification']}\n\n"
-            f"### Top Retrieved Resume Chunks (Hybrid BM25 + Cosine RRF):\n{grounded_context}\n\n"
-            f"### Target Job Description:\n{state['job_text'][:2500]}"
+            "You are an expert ATS & Technical Hiring Evaluator. Evaluate the candidate STRICTLY using "
+            "the retrieved resume chunks below—do NOT invent skills, tools, experience, or metrics.\n"
+            "For every strength and recommendation, cite the exact source chunk_id (e.g., chunk_001), "
+            "quote or closely match supporting_evidence from that chunk, specify related_job_requirement, "
+            "and set evidence_confidence/validation_status honestly.\n\n"
+            f"### Live Web & Risk Context:\n{web_verification}\n\n"
+            f"### Top Retrieved Resume Chunks:\n{grounded_context}\n\n"
+            f"### Target Job Description:\n{job_text[:2500]}"
         )
 
-        try:
-            structured_res: ReasoningOutput = structured_matcher.invoke(prompt)
-        except Exception:
-            # Fallback if primary model hits rate limit or structured-output constraint
-            fallback_llm = ChatGroq(
-                api_key=api_key, model=fast_model_id, temperature=0.15
+        structured_res: Optional[ReasoningOutput] = None
+        used_model_label = smart_model_id
+        matcher_usage = extract_provider_token_usage(None)
+        candidate_llms = [(smart_model_id, smart_llm), (fast_model_id, fast_llm)]
+        attempts = 0
+        max_attempts = 1 + max(0, node_max_retries)
+
+        while structured_res is None and attempts < max_attempts:
+            model_name, llm_client = candidate_llms[
+                min(attempts, len(candidate_llms) - 1)
+            ]
+            if attempts > 0:
+                retry_count += 1
+            attempts += 1
+            used_model_label = model_name
+            try:
+                raw_out, usage = _invoke_structured_with_usage(
+                    llm_client, ReasoningOutput, prompt
+                )
+                matcher_usage = usage
+                if isinstance(raw_out, ReasoningOutput):
+                    structured_res = raw_out
+                elif isinstance(raw_out, dict):
+                    structured_res = ReasoningOutput.model_validate(raw_out)
+                else:
+                    parsed = _extract_json_dict(
+                        str(getattr(raw_out, "content", raw_out))
+                    )
+                    structured_res = ReasoningOutput.model_validate(parsed)
+            except Exception as exc:
+                errors.append(
+                    f"matcher_attempt_{attempts} ({model_name}): {_safe_error_message(exc)}"
+                )
+                try:
+                    plain_res = llm_client.invoke(prompt)
+                    matcher_usage = extract_provider_token_usage(plain_res)
+                    parsed = _extract_json_dict(
+                        str(getattr(plain_res, "content", plain_res))
+                    )
+                    structured_res = ReasoningOutput.model_validate(parsed)
+                except Exception as inner_exc:
+                    errors.append(
+                        f"matcher_json_fallback_{attempts} ({model_name}): {_safe_error_message(inner_exc)}"
+                    )
+
+        if structured_res is None:
+            node_status = "failed"
+            warning = (
+                "The matching model failed to return valid structured output after retries; "
+                "returning a safe fallback report."
             )
-            structured_res = fallback_llm.with_structured_output(
-                ReasoningOutput
-            ).invoke(prompt)
+            reasoning_dict = ReasoningOutput(
+                match_score=0,
+                match_summary=warning,
+                strengths=[],
+                gaps=[],
+                why_this_matches=[],
+                recommendations=[],
+                resume_improvements=[],
+                things_to_consider=[
+                    "Retry the analysis or verify API model availability."
+                ],
+                evidence_status="unverified",
+                insufficient_evidence_warning=warning,
+            ).model_dump()
+            reasoning_dict["_model"] = (
+                f"LangGraph (fallback: {used_model_label} failed)"
+            )
+        else:
+            node_status = "executed" if attempts == 1 else "fallback"
+            reasoning_dict = _filter_reasoning(structured_res.model_dump())
+            reasoning_dict = normalize_reasoning_dict(reasoning_dict)
+            reasoning_dict["_model"] = (
+                f"LangGraph ({fast_model_id} + {used_model_label})"
+            )
 
-        reasoning_dict = structured_res.model_dump()
-        reasoning_dict["_model"] = f"LangGraph ({fast_model_id} + {smart_model_id})"
-
-        est_tokens = int((len(prompt) + 900) / 4)
-        telemetry["tokens"] = telemetry.get("tokens", 0) + est_tokens
         telemetry["token_savings_pct"] = saved_pct
+        dur_ms = (time.perf_counter() - t0) * 1000.0
+        telemetry = record_node_execution(
+            telemetry,
+            node="hybrid_rag_matcher",
+            status=node_status,
+            duration_ms=dur_ms,
+            model=used_model_label,
+            token_usage=matcher_usage,
+            extra={
+                "retrieved_chunks": len(chunk_records),
+                "retrieval_duration_ms": retrieval_duration_ms,
+                "retrieval_mode": retrieval_res.mode,
+            },
+        )
 
         trace.append(
-            f"✅ **Agent 2 — Hybrid RAG Matcher** (BM25 + Cosine RRF, `{saved_pct}%` context compression) · `{time.time() - t0:.2f}s`"
+            f"✅ **Agent 2 — Hybrid RAG Matcher** (`{used_model_label}`, `{len(chunk_records)}` chunks, `{saved_pct}%` context compression) · `{dur_ms / 1000:.2f}s`"
         )
 
         return {
+            "request_id": request_id,
+            "web_verification": web_verification,
+            "web_verification_details": web_details,
             "retrieved_chunks": retrieved,
+            "retrieved_chunk_records": chunk_records,
             "reasoning": reasoning_dict,
+            "routing_decisions": routing,
+            "retry_count": retry_count,
+            "max_retries": node_max_retries,
+            "errors": errors,
             "agent_trace": trace,
             "telemetry": telemetry,
         }
 
-    # NODE 3: Self-Reflection Critic Agent (Verifies zero hallucination & sharpens resume bullets)
-    def critic_refiner_node(state: JobShieldState):
-        t0 = time.time()
-        trace = list(state["agent_trace"])
-        telemetry = dict(state["telemetry"])
-        reasoning = dict(state["reasoning"])
+    # NODE 3: Deterministic Evidence Validator
+    def evidence_validator_node(state: JobShieldState) -> Dict[str, Any]:
+        t0 = time.perf_counter()
+        trace = list(state.get("agent_trace", []))
+        routing = list(state.get("routing_decisions", []))
+        telemetry = dict(state.get("telemetry", {}))
 
-        grounded_context = "\n---\n".join(state["retrieved_chunks"])
-        draft_improvements = "\n".join(reasoning.get("resume_improvements", []))
+        retrieved = state.get("retrieved_chunks") or []
+        chunk_records = state.get("retrieved_chunk_records") or []
+        job_text = str(state.get("job_text") or "")
+        reasoning = dict(state.get("reasoning") or {})
 
-        critic_prompt = (
-            f"You are a Grounding Critic. Review these draft resume improvements and rewrite up to 4 "
-            f"actionable, ATS-optimized bullet suggestions grounded 100% in the candidate's actual resume chunks "
-            f"(zero fabricated metrics or tools). Return one bullet per line without numbering.\n\n"
-            f"Draft Suggestions:\n{draft_improvements}\n\n"
-            f"Actual Resume Chunks:\n{grounded_context}"
+        validated_reasoning, validation = validate_evidence(
+            reasoning=reasoning,
+            retrieved_chunks=retrieved,
+            job_text=job_text,
+            chunk_records=chunk_records,
         )
-        res = fast_llm.invoke(critic_prompt)
-        refined_bullets = [
-            line.lstrip("-•* ").strip()
-            for line in res.content.splitlines()
-            if len(line.strip()) > 10
-        ]
-        if refined_bullets:
-            reasoning["resume_improvements"] = refined_bullets
 
-        tokens = res.response_metadata.get("token_usage", {}).get("total_tokens", 350)
-        telemetry["tokens"] = telemetry.get("tokens", 0) + tokens
-        telemetry["est_cost_usd"] = round((telemetry["tokens"] / 1_000_000) * 0.25, 5)
+        # If matcher itself failed and returned a fallback report, do not clear its warning or invoke critic
+        matcher_failed = any(
+            n.get("node") == "hybrid_rag_matcher" and n.get("status") == "failed"
+            for n in telemetry.get("node_executions", [])
+        )
+        if matcher_failed:
+            validation.requires_critic_review = False
+            if reasoning.get("insufficient_evidence_warning"):
+                validation.insufficient_evidence_warning = reasoning[
+                    "insufficient_evidence_warning"
+                ]
+                validated_reasoning["insufficient_evidence_warning"] = reasoning[
+                    "insufficient_evidence_warning"
+                ]
 
-        trace.append(
-            f"✅ **Agent 3 — Grounding Critic** (`{fast_model_id}` anti-hallucination pass) · `{time.time() - t0:.2f}s`"
+        dur_ms = (time.perf_counter() - t0) * 1000.0
+        if not validation.is_sufficient:
+            routing.append("evidence_validation:insufficient_evidence->skip_critic")
+            trace.append(
+                f"⚠️ **Evidence Validator** (insufficient evidence: {validation.retrieved_chunk_count} chunks; critic skipped) · `{dur_ms / 1000:.2f}s`"
+            )
+        elif validation.requires_critic_review:
+            routing.append("evidence_validation:needs_review->critic_refiner")
+            trace.append(
+                f"🔎 **Evidence Validator** (coverage `{validation.evidence_coverage:.0%}`, {len(validation.unsupported_claims)} issue(s) -> critic review) · `{dur_ms / 1000:.2f}s`"
+            )
+        else:
+            routing.append("evidence_validation:passed->skip_critic")
+            trace.append(
+                f"✅ **Evidence Validator** (all claims grounded, coverage `{validation.evidence_coverage:.0%}`; critic skipped) · `{dur_ms / 1000:.2f}s`"
+            )
+
+        telemetry["evidence_coverage"] = validation.evidence_coverage
+        telemetry["unsupported_claim_count"] = len(validation.unsupported_claims)
+        telemetry = record_node_execution(
+            telemetry,
+            node="evidence_validator",
+            status=validation.validation_status,
+            duration_ms=dur_ms,
+            model="deterministic",
+            extra={
+                "evidence_coverage": validation.evidence_coverage,
+                "unsupported_claims": len(validation.unsupported_claims),
+            },
         )
 
         return {
-            "reasoning": reasoning,
+            "reasoning": validated_reasoning,
+            "evidence_validation": validation.model_dump(),
+            "insufficient_evidence_warning": validation.insufficient_evidence_warning,
+            "routing_decisions": routing,
             "agent_trace": trace,
+            "telemetry": telemetry,
+        }
+
+    # NODE 4: Conditional Grounding Critic (Preserves validated output on failure)
+    def critic_refiner_node(state: JobShieldState) -> Dict[str, Any]:
+        t0 = time.perf_counter()
+        trace = list(state.get("agent_trace", []))
+        telemetry = dict(state.get("telemetry", {}))
+        routing = list(state.get("routing_decisions", []))
+        errors = list(state.get("errors", []))
+        original_reasoning = dict(state.get("reasoning") or {})
+        original_validation = dict(state.get("evidence_validation") or {})
+
+        chunk_records = state.get("retrieved_chunk_records") or []
+        retrieved = state.get("retrieved_chunks") or []
+        job_text = str(state.get("job_text") or "")
+
+        formatted_chunks = [
+            f"[{rec.get('chunk_id', f'chunk_{i:03d}')}]: {rec.get('text', '')}"
+            for i, rec in enumerate(chunk_records, 1)
+        ] or [f"[chunk_{i:03d}]: {c}" for i, c in enumerate(retrieved, 1)]
+        grounded_context = "\n---\n".join(formatted_chunks)
+
+        draft_recs = original_reasoning.get("recommendations") or [
+            {"recommendation": item}
+            for item in original_reasoning.get("resume_improvements", [])
+        ]
+
+        critic_prompt = (
+            "You are a Grounding Critic. Review the draft resume recommendations and rewrite up to 4 "
+            "actionable, ATS-optimized recommendations grounded 100% in the retrieved resume chunks below "
+            "(zero fabricated tools, metrics, or numbers). Each recommendation MUST reference a valid chunk_id, "
+            "quote supporting_evidence from that chunk, and state the related_job_requirement.\n"
+            'Return ONLY valid JSON matching {"recommendations": [{"recommendation": "...", '
+            '"supporting_evidence": "...", "chunk_id": "chunk_001", "related_job_requirement": "..."}]} '
+            "with no markdown tables, headings, or extra prose.\n\n"
+            f"Validation Issues Found:\n{json.dumps(original_validation.get('unsupported_claims', []))}\n\n"
+            f"Draft Recommendations:\n{json.dumps(draft_recs, indent=2)}\n\n"
+            f"Retrieved Resume Chunks:\n{grounded_context}"
+        )
+
+        try:
+            refined_recs: List[RecommendationItem] = []
+            critic_usage = extract_provider_token_usage(None)
+            try:
+                critic_out, critic_usage = _invoke_structured_with_usage(
+                    fast_llm, _CriticOutput, critic_prompt
+                )
+                if isinstance(critic_out, _CriticOutput):
+                    refined_recs = critic_out.recommendations
+                elif isinstance(critic_out, dict):
+                    refined_recs = _CriticOutput.model_validate(
+                        critic_out
+                    ).recommendations
+            except Exception:
+                res = fast_llm.invoke(critic_prompt)
+                critic_usage = extract_provider_token_usage(res)
+                content = str(getattr(res, "content", res) or "").strip()
+                if "{" in content:
+                    try:
+                        parsed = _extract_json_dict(content)
+                        refined_recs = _CriticOutput.model_validate(
+                            parsed
+                        ).recommendations
+                    except Exception:
+                        refined_recs = []
+                if not refined_recs:
+                    lines = []
+                    for line in content.splitlines():
+                        stripped = line.lstrip("-•* ").strip()
+                        if (
+                            len(stripped) <= 10
+                            or stripped.startswith("|")
+                            or stripped.startswith("#")
+                            or stripped.endswith("**")
+                        ):
+                            continue
+                        lines.append(stripped)
+                    refined_recs = [
+                        RecommendationItem(recommendation=line)
+                        for line in lines[:4]
+                    ]
+
+            if not refined_recs:
+                raise ValueError("Critic returned no usable recommendations.")
+
+            candidate_reasoning = dict(original_reasoning)
+            candidate_reasoning["recommendations"] = [
+                r.model_dump() for r in refined_recs
+            ]
+            candidate_reasoning["resume_improvements"] = [
+                r.recommendation for r in refined_recs
+            ]
+            candidate_reasoning = _filter_reasoning(candidate_reasoning)
+
+            revalidated_reasoning, revalidation = validate_evidence(
+                reasoning=candidate_reasoning,
+                retrieved_chunks=retrieved,
+                job_text=job_text,
+                chunk_records=chunk_records,
+            )
+
+            orig_unsupported = len(original_validation.get("unsupported_claims", []))
+            orig_coverage = float(original_validation.get("evidence_coverage", 0.0))
+            dur_ms = (time.perf_counter() - t0) * 1000.0
+            has_grounded_rec = any(
+                r.get("validation_status") in {"verified", "partially_verified"}
+                for r in revalidated_reasoning.get("recommendations", [])
+            )
+            if (
+                revalidation.evidence_coverage < orig_coverage
+                or len(revalidation.unsupported_claims) > orig_unsupported
+                or not has_grounded_rec
+            ):
+                routing.append("critic:rejected_lower_grounding")
+                telemetry = record_node_execution(
+                    telemetry,
+                    node="critic_refiner",
+                    status="rejected_fallback",
+                    duration_ms=dur_ms,
+                    model=fast_model_id,
+                    token_usage=critic_usage,
+                )
+                trace.append(
+                    f"⚠️ **Agent 3 — Grounding Critic** (output failed re-validation; preserved validated matcher output) · `{dur_ms / 1000:.2f}s`"
+                )
+                return {
+                    "reasoning": original_reasoning,
+                    "evidence_validation": original_validation,
+                    "routing_decisions": routing,
+                    "agent_trace": trace,
+                    "telemetry": telemetry,
+                    "errors": errors,
+                }
+
+            routing.append("critic:executed")
+            telemetry["evidence_coverage"] = revalidation.evidence_coverage
+            telemetry["unsupported_claim_count"] = len(revalidation.unsupported_claims)
+            telemetry = record_node_execution(
+                telemetry,
+                node="critic_refiner",
+                status="executed",
+                duration_ms=dur_ms,
+                model=fast_model_id,
+                token_usage=critic_usage,
+            )
+            trace.append(
+                f"✅ **Agent 3 — Grounding Critic** (`{fast_model_id}` anti-hallucination pass) · `{dur_ms / 1000:.2f}s`"
+            )
+            return {
+                "reasoning": revalidated_reasoning,
+                "evidence_validation": revalidation.model_dump(),
+                "insufficient_evidence_warning": revalidation.insufficient_evidence_warning,
+                "routing_decisions": routing,
+                "agent_trace": trace,
+                "telemetry": telemetry,
+                "errors": errors,
+            }
+
+        except Exception as exc:
+            dur_ms = (time.perf_counter() - t0) * 1000.0
+            errors.append(f"critic_refiner: {_safe_error_message(exc)}")
+            routing.append("critic:failed_preserved_matcher")
+            telemetry = record_node_execution(
+                telemetry,
+                node="critic_refiner",
+                status="failed_fallback",
+                duration_ms=dur_ms,
+                model=fast_model_id,
+            )
+            trace.append(
+                f"⚠️ **Agent 3 — Grounding Critic** (failed cleanly; preserved validated matcher output) · `{dur_ms / 1000:.2f}s`"
+            )
+            return {
+                "reasoning": original_reasoning,
+                "evidence_validation": original_validation,
+                "routing_decisions": routing,
+                "agent_trace": trace,
+                "telemetry": telemetry,
+                "errors": errors,
+            }
+
+    # NODE 5: Deterministic Final Report Normalizer & Telemetry Finalizer
+    def finalize_report_node(state: JobShieldState) -> Dict[str, Any]:
+        request_id = state.get("request_id") or generate_request_id()
+        web_verification = state.get("web_verification") or ""
+        web_details = state.get("web_verification_details") or {}
+        if not web_verification:
+            web_verification, web_details = _default_web_verification(
+                str(state.get("company_name") or "").strip()
+            )
+
+        reasoning = dict(state.get("reasoning") or {})
+        if reasoning:
+            reasoning = normalize_reasoning_dict(reasoning)
+
+        validation = dict(state.get("evidence_validation") or {})
+        warning = state.get("insufficient_evidence_warning") or validation.get(
+            "insufficient_evidence_warning", ""
+        )
+        if warning and reasoning:
+            reasoning["insufficient_evidence_warning"] = warning
+            if not validation.get("is_sufficient", True):
+                reasoning["evidence_status"] = "insufficient_evidence"
+
+        routing = list(state.get("routing_decisions") or [])
+        retry_count = int(state.get("retry_count", 0))
+        errors = list(state.get("errors") or [])
+
+        telemetry = finalize_pipeline_telemetry(
+            state.get("telemetry") or {},
+            request_id=request_id,
+            routing_decisions=routing,
+            retry_count=retry_count,
+            errors=errors,
+        )
+
+        return {
+            "request_id": request_id,
+            "web_verification": web_verification,
+            "web_verification_details": web_details,
+            "retrieved_chunks": list(state.get("retrieved_chunks") or []),
+            "retrieved_chunk_records": list(state.get("retrieved_chunk_records") or []),
+            "reasoning": reasoning,
+            "evidence_validation": validation,
+            "insufficient_evidence_warning": warning,
+            "routing_decisions": routing,
+            "retry_count": retry_count,
+            "max_retries": int(state.get("max_retries", max_retries)),
+            "errors": errors,
+            "agent_trace": list(state.get("agent_trace") or []),
             "telemetry": telemetry,
         }
 
     workflow = StateGraph(JobShieldState)
     workflow.add_node("web_verifier", web_verifier_node)
     workflow.add_node("hybrid_rag_matcher", hybrid_rag_matcher_node)
+    workflow.add_node("evidence_validator", evidence_validator_node)
     workflow.add_node("critic_refiner", critic_refiner_node)
+    workflow.add_node("finalize_report", finalize_report_node)
 
-    workflow.set_entry_point("web_verifier")
+    workflow.add_conditional_edges(
+        START,
+        route_company_verification,
+        {
+            "web_verifier": "web_verifier",
+            "hybrid_rag_matcher": "hybrid_rag_matcher",
+        },
+    )
     workflow.add_edge("web_verifier", "hybrid_rag_matcher")
-    workflow.add_edge("hybrid_rag_matcher", "critic_refiner")
-    workflow.add_edge("critic_refiner", END)
+    workflow.add_edge("hybrid_rag_matcher", "evidence_validator")
+    workflow.add_conditional_edges(
+        "evidence_validator",
+        route_after_evidence_validation,
+        {
+            "critic_refiner": "critic_refiner",
+            "finalize_report": "finalize_report",
+        },
+    )
+    workflow.add_edge("critic_refiner", "finalize_report")
+    workflow.add_edge("finalize_report", END)
 
     return workflow.compile()

@@ -1,3 +1,4 @@
+import logging
 import os
 import tempfile
 
@@ -8,7 +9,23 @@ from groq import Groq
 from resume.parser import extract_resume_text
 from resume.cleaner import clean_resume_text
 from analysis.analyzer import analyze_risk
-from agent_pipeline import build_jobshield_graph
+from agent_pipeline import build_initial_state, build_jobshield_graph
+
+
+class _IgnoreThirdPartyWatcherNoise(logging.Filter):
+    """Suppress harmless Streamlit watcher warnings for optional transformers/torch submodules."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        msg = record.getMessage()
+        return not (
+            "Examining the path of transformers." in msg
+            or "Examining the path of torch." in msg
+        )
+
+
+logging.getLogger("streamlit.watcher.local_sources_watcher").addFilter(
+    _IgnoreThirdPartyWatcherNoise()
+)
 
 # --------------------------------------------------
 # SETUP
@@ -53,19 +70,13 @@ def run_cached_agent_pipeline(
     _api_key: str,
 ) -> dict:
     graph = build_jobshield_graph(_api_key)
-    return graph.invoke(
-        {
-            "resume_text": resume_text,
-            "job_text": job_text,
-            "company_name": company_name,
-            "risk_result": risk_result or {},
-            "web_verification": "",
-            "retrieved_chunks": [],
-            "reasoning": {},
-            "agent_trace": [],
-            "telemetry": {},
-        }
+    initial_state = build_initial_state(
+        resume_text=resume_text,
+        job_text=job_text,
+        company_name=company_name,
+        risk_result=risk_result or {},
     )
+    return graph.invoke(initial_state)
 
 
 # --------------------------------------------------
@@ -175,7 +186,7 @@ st.markdown(
             Agentic Job Verification & Hybrid-RAG Career Copilot
         </div>
         <div class="flow">
-            Web Verify (Tool Use) → Hybrid RAG (BM25 + Cosine) → Match → Grounded Critic
+            Conditional Web Verify → Hybrid RAG (BM25 + Dense RRF) → Match → Evidence Validator → Conditional Critic
         </div>
     </div>
     """,
@@ -224,7 +235,7 @@ risk_enabled = st.toggle(
 
 if st.button(
     "🔍 Analyze Job",
-    use_container_width=True,
+    width="stretch",
     type="primary",
 ):
     # Reset previous analysis
@@ -345,7 +356,7 @@ if (
         "Continue to Job Matching",
         key="continue_risk",
         type="primary",
-        use_container_width=True,
+        width="stretch",
     ):
         st.session_state.risk_confirmed = True
         st.rerun()
@@ -406,23 +417,70 @@ if reasoning is None:
 
 st.divider()
 
-t_col1, t_col2, t_col3 = st.columns(3)
-t_col1.metric("Total Pipeline Tokens", f"{telemetry.get('tokens', 0):,}")
+t_col1, t_col2, t_col3, t_col4 = st.columns(4)
+tokens_val = telemetry.get("tokens")
+token_status = telemetry.get("token_usage_status", "unavailable")
+tokens_display = (
+    f"{tokens_val:,}"
+    if isinstance(tokens_val, int)
+    else "Unavailable"
+)
+t_col1.metric(
+    "Provider Tokens",
+    tokens_display,
+    help=f"Token reporting status: {token_status}. Only provider-reported counts are displayed.",
+)
 t_col2.metric("Hybrid RAG Context Saved", f"{telemetry.get('token_savings_pct', 0)}%")
-t_col3.metric("Est. Run Cost", f"${telemetry.get('est_cost_usd', 0.0004)}")
+t_col3.metric("Retrieval Mode", telemetry.get("retrieval_mode", "hybrid"))
+t_col4.metric("Usage Tier", telemetry.get("cost_display", "Free Tier ($0.00)"))
 
 with st.expander("⚙️ View LangGraph Agent Execution Trace & Retrieved RAG Chunks"):
+    req_id = telemetry.get("request_id") or agent_state.get("request_id", "")
+    st.caption(
+        f"Request ID: `{req_id}` · Total Latency: `{telemetry.get('total_duration_ms', 0)} ms` · "
+        f"Retrieval: `{telemetry.get('retrieval_duration_ms', 0)} ms` · "
+        f"Chunks: `{telemetry.get('retrieved_chunk_count', 0)}` · "
+        f"Retries: `{telemetry.get('retry_count', 0)}` · "
+        f"Failures: `{telemetry.get('failure_count', 0)}`"
+    )
     for step in agent_state.get("agent_trace", []):
         st.markdown(step)
+
+    if agent_state.get("routing_decisions"):
+        st.caption(
+            "Routing: " + " → ".join(agent_state.get("routing_decisions", []))
+        )
 
     if agent_state.get("web_verification"):
         st.markdown("**Live Web Verification Summary:**")
         st.info(agent_state["web_verification"])
+        web_details = agent_state.get("web_verification_details") or {}
+        web_sources = web_details.get("sources") or []
+        if web_sources:
+            st.markdown("**Retrieved Web Sources:**")
+            for src in web_sources:
+                title = src.get("source_title") or "Source"
+                url = src.get("source_url") or ""
+                snippet = src.get("evidence_snippet") or ""
+                status = src.get("verification_status", "retrieved")
+                link_part = f"[{title}]({url})" if url else title
+                st.markdown(f"- {link_part} (`{status}`): {snippet}")
 
+    chunk_records = agent_state.get("retrieved_chunk_records", [])
     chunks = agent_state.get("retrieved_chunks", [])
-    if chunks:
+    if chunk_records:
         st.markdown(
-            f"**Top {len(chunks)} Resume Chunks Retrieved (BM25 + Cosine RRF):**"
+            f"**Top {len(chunk_records)} Resume Chunks Retrieved:**"
+        )
+        for rec in chunk_records:
+            cid = rec.get("chunk_id", "chunk")
+            sec = rec.get("section", "General")
+            method = rec.get("retrieval_method", "hybrid")
+            st.caption(f"`{cid}` · Section: {sec} · Method: {method}")
+            st.code(rec.get("text", ""), language="text")
+    elif chunks:
+        st.markdown(
+            f"**Top {len(chunks)} Resume Chunks Retrieved:**"
         )
         for idx, chunk in enumerate(chunks, 1):
             st.code(chunk, language="text")
@@ -505,6 +563,13 @@ st.info(
     )
 )
 
+insufficient_warning = (
+    agent_state.get("insufficient_evidence_warning")
+    or reasoning.get("insufficient_evidence_warning")
+)
+if insufficient_warning:
+    st.warning(f"⚠️ **Evidence Warning:** {insufficient_warning}")
+
 
 # --------------------------------------------------
 # STRENGTHS
@@ -519,8 +584,18 @@ with st.expander(
     if strengths:
         for item in strengths:
             st.markdown(f"**✓ {item['point']}**")
+            ev_text = item.get("supporting_evidence") or item.get("evidence", "")
+            meta_parts = []
+            if item.get("chunk_id"):
+                meta_parts.append(f"Source: `{item['chunk_id']}`")
+            if item.get("validation_status"):
+                meta_parts.append(f"Status: `{item['validation_status']}`")
+            if item.get("evidence_confidence"):
+                meta_parts.append(f"Confidence: `{item['evidence_confidence']}`")
+            if meta_parts:
+                st.caption(" · ".join(meta_parts))
             st.markdown(
-                f'<div class="evidence">{item["evidence"]}</div>',
+                f'<div class="evidence">{ev_text}</div>',
                 unsafe_allow_html=True,
             )
             st.divider()
@@ -586,9 +661,32 @@ with st.expander("🔎 Why This Matches"):
 # --------------------------------------------------
 
 with st.expander("📄 Grounded Resume Improvements", expanded=True):
+    recommendations = reasoning.get("recommendations", [])
     improvements = reasoning.get("resume_improvements", [])
 
-    if improvements:
+    if recommendations:
+        for rec in recommendations:
+            if isinstance(rec, dict):
+                st.markdown(f"• **{rec.get('recommendation', '')}**")
+                details = []
+                if rec.get("chunk_id"):
+                    details.append(f"Chunk: `{rec['chunk_id']}`")
+                if rec.get("validation_status"):
+                    details.append(f"Status: `{rec['validation_status']}`")
+                if rec.get("evidence_confidence"):
+                    details.append(f"Confidence: `{rec['evidence_confidence']}`")
+                if rec.get("related_job_requirement"):
+                    details.append(f"Requirement: {rec['related_job_requirement']}")
+                if details:
+                    st.caption(" · ".join(details))
+                if rec.get("supporting_evidence"):
+                    st.markdown(
+                        f'<div class="evidence">Evidence: {rec["supporting_evidence"]}</div>',
+                        unsafe_allow_html=True,
+                    )
+            else:
+                st.markdown(f"• {rec}")
+    elif improvements:
         for item in improvements:
             st.markdown(f"• {item}")
     else:
