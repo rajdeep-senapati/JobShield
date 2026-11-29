@@ -90,7 +90,7 @@ def _cosine_only(chunks: list[str], query: str, top_k: int) -> list[str]:
 def evaluate_retrieval(top_k: int = 2) -> dict:
     methods = {
         "Sparse Only (BM25)": _bm25_only,
-        "Dense/Vector Only (TF-IDF Cosine)": _cosine_only,
+        "Lexical Vector Only (TF-IDF Cosine)": _cosine_only,
         "Hybrid RAG (BM25 + Cosine RRF)": lambda c, q, k: hybrid_retrieve_chunks(
             "\n\n".join(c), q, top_k=k
         ),

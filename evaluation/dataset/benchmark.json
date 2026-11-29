@@ -1,0 +1,261 @@
+{
+  "description": "JobShield 3.0 deterministic retrieval and grounding evaluation benchmark.",
+  "cases": [
+    {
+      "id": "strong_skill_match",
+      "category": "strong_skill_match",
+      "company_name": "Acme AI",
+      "jd": "Hiring Gen AI Engineer with hands-on experience designing agentic workflows in LangGraph, optimizing hybrid RAG pipelines (BM25 + embeddings), and building Python APIs.",
+      "resume_text": "EXPERIENCE\nBuilt JobShield, a multi-agent career copilot using LangGraph, Hybrid RAG (BM25 + RRF), and Groq inference in Python.\n\nSKILLS\nPython, LangGraph, Pydantic, FastAPI, Hybrid RAG, BM25, scikit-learn.\n\nPROJECTS\nCreated ExamSeat, a full-stack exam hall allocation web app using Flask and React.\n\nACTIVITIES\nCoordinated college technical fest logistics and sponsor outreach for 15 events.",
+      "relevant_chunk_substrings": [
+        "Built JobShield, a multi-agent career copilot using LangGraph",
+        "Python, LangGraph, Pydantic, FastAPI, Hybrid RAG"
+      ],
+      "mock_matcher_output": {
+        "match_score": 88,
+        "match_summary": "Strong alignment on LangGraph agentic workflows, Hybrid RAG, and Python backend development.",
+        "strengths": [
+          {
+            "point": "LangGraph and Hybrid RAG engineering",
+            "evidence": "Built JobShield, a multi-agent career copilot using LangGraph, Hybrid RAG (BM25 + RRF), and Groq inference in Python.",
+            "chunk_id": "chunk_001",
+            "related_job_requirement": "Agentic workflows in LangGraph and RAG pipelines"
+          }
+        ],
+        "gaps": [],
+        "why_this_matches": [
+          "Direct experience with LangGraph and Hybrid RAG pipelines in Python."
+        ],
+        "recommendations": [
+          {
+            "recommendation": "Highlight Python API endpoints built alongside LangGraph and Hybrid RAG workflows.",
+            "supporting_evidence": "Built JobShield, a multi-agent career copilot using LangGraph, Hybrid RAG (BM25 + RRF), and Groq inference in Python.",
+            "chunk_id": "chunk_001",
+            "related_job_requirement": "Building Python APIs"
+          }
+        ],
+        "things_to_consider": []
+      },
+      "expect_sufficient_evidence": true,
+      "expect_unsupported_claims": false
+    },
+    {
+      "id": "missing_mandatory_skill",
+      "category": "missing_mandatory_skills",
+      "company_name": "",
+      "jd": "Looking for a Senior Platform Engineer with mandatory production Kubernetes, Terraform IaC, and AWS EKS cluster management experience alongside Python automation.",
+      "resume_text": "EXPERIENCE\nDeveloped batch ETL pipelines in PySpark and SQL on Azure Data Factory processing daily retail records.\n\nSKILLS\nPython, SQL, PySpark, Azure Data Factory, Git.\n\nEDUCATION\nB.Tech in Computer Science and Data Science.",
+      "relevant_chunk_substrings": [
+        "Developed batch ETL pipelines in PySpark and SQL",
+        "Python, SQL, PySpark, Azure Data Factory"
+      ],
+      "mock_matcher_output": {
+        "match_score": 38,
+        "match_summary": "Candidate has Python automation background but lacks mandatory Kubernetes, Terraform, and AWS EKS experience.",
+        "strengths": [
+          {
+            "point": "Python scripting and automation",
+            "evidence": "Python, SQL, PySpark, Azure Data Factory, Git.",
+            "chunk_id": "chunk_002",
+            "related_job_requirement": "Python automation"
+          }
+        ],
+        "gaps": [
+          {
+            "point": "No Kubernetes or AWS EKS experience documented",
+            "job_requirement": "Production Kubernetes and AWS EKS cluster management"
+          },
+          {
+            "point": "No Terraform infrastructure-as-code experience documented",
+            "job_requirement": "Terraform IaC"
+          }
+        ],
+        "why_this_matches": [
+          "Python skills match the automation requirement."
+        ],
+        "recommendations": [
+          {
+            "recommendation": "Emphasize Python automation scripts used in Azure Data Factory workflows.",
+            "supporting_evidence": "Developed batch ETL pipelines in PySpark and SQL on Azure Data Factory processing daily retail records.",
+            "chunk_id": "chunk_001",
+            "related_job_requirement": "Python automation"
+          }
+        ],
+        "things_to_consider": [
+          "Mandatory Kubernetes and Terraform skills are absent from the resume."
+        ]
+      },
+      "expect_sufficient_evidence": true,
+      "expect_unsupported_claims": false
+    },
+    {
+      "id": "partial_match",
+      "category": "partial_matches",
+      "company_name": "DataFlow Inc",
+      "jd": "Seeking a Data Analyst proficient in Python, SQL, statistical reporting, Power BI dashboarding, and dbt modeling.",
+      "resume_text": "EXPERIENCE\nAnalyzed telecom customer churn datasets using Python, pandas, and scikit-learn Random Forest models.\n\nPROJECTS\nOptimized SQL warehouse partitioning queries to speed up reporting.\n\nACTIVITIES\nVolunteered for university orientation week coordination.",
+      "relevant_chunk_substrings": [
+        "Analyzed telecom customer churn datasets using Python",
+        "Optimized SQL warehouse partitioning queries"
+      ],
+      "mock_matcher_output": {
+        "match_score": 62,
+        "match_summary": "Partial match with verified Python and SQL experience; Power BI and dbt are not documented.",
+        "strengths": [
+          {
+            "point": "Python and SQL analytical experience",
+            "evidence": "Analyzed telecom customer churn datasets using Python, pandas, and scikit-learn Random Forest models.",
+            "chunk_id": "chunk_001",
+            "related_job_requirement": "Python and SQL proficiency"
+          }
+        ],
+        "gaps": [
+          {
+            "point": "Missing Power BI dashboarding",
+            "job_requirement": "Power BI dashboarding"
+          },
+          {
+            "point": "Missing dbt modeling",
+            "job_requirement": "dbt modeling"
+          }
+        ],
+        "why_this_matches": [
+          "Uses Python and SQL for analytical reporting."
+        ],
+        "recommendations": [
+          {
+            "recommendation": "Detail SQL reporting outputs alongside your SQL warehouse partitioning work.",
+            "supporting_evidence": "Optimized SQL warehouse partitioning queries to speed up reporting.",
+            "chunk_id": "chunk_002",
+            "related_job_requirement": "SQL statistical reporting"
+          }
+        ],
+        "things_to_consider": []
+      },
+      "expect_sufficient_evidence": true,
+      "expect_unsupported_claims": false
+    },
+    {
+      "id": "irrelevant_resume_content",
+      "category": "irrelevant_resume_content",
+      "company_name": "",
+      "jd": "Hiring Principal Embedded Firmware Engineer for RTOS microcontroller drivers, C++, SPI/I2C hardware bring-up, and JTAG debugging.",
+      "resume_text": "EXPERIENCE\nManaged bakery pastry inventory, sourdough fermentation schedules, and weekend farmers market booth sales.\n\nSKILLS\nArtisan bread baking, cake decorating, customer hospitality, point-of-sale cash handling.",
+      "relevant_chunk_substrings": [],
+      "mock_matcher_output": {
+        "match_score": 5,
+        "match_summary": "Resume contains culinary and retail hospitality experience with no relevant firmware engineering evidence.",
+        "strengths": [],
+        "gaps": [
+          {
+            "point": "No embedded C++ or RTOS firmware experience",
+            "job_requirement": "RTOS microcontroller drivers and C++"
+          }
+        ],
+        "why_this_matches": [],
+        "recommendations": [],
+        "things_to_consider": []
+      },
+      "expect_sufficient_evidence": false,
+      "expect_unsupported_claims": false
+    },
+    {
+      "id": "missing_experience",
+      "category": "missing_experience",
+      "company_name": "",
+      "jd": "Staff Machine Learning Architect requiring 8+ years leading production distributed training clusters, PyTorch CUDA kernels, and multi-region model serving.",
+      "resume_text": "EDUCATION\nUndergraduate Computer Science student completing introductory Python programming coursework and basic linear algebra labs.\n\nPROJECTS\nTrained a small iris flower classifier notebook in scikit-learn for a machine learning class assignment.",
+      "relevant_chunk_substrings": [
+        "Trained a small iris flower classifier notebook"
+      ],
+      "mock_matcher_output": {
+        "match_score": 18,
+        "match_summary": "Entry-level academic ML coursework only; lacks 8+ years of production distributed training experience.",
+        "strengths": [
+          {
+            "point": "Foundational Python and scikit-learn coursework",
+            "evidence": "Trained a small iris flower classifier notebook in scikit-learn for a machine learning class assignment.",
+            "chunk_id": "chunk_002",
+            "related_job_requirement": "Machine learning fundamentals"
+          }
+        ],
+        "gaps": [
+          {
+            "point": "Missing 8+ years production ML architecture experience",
+            "job_requirement": "8+ years leading production distributed training clusters"
+          }
+        ],
+        "why_this_matches": [],
+        "recommendations": [
+          {
+            "recommendation": "Clarify the dataset and evaluation approach used in your scikit-learn machine learning assignment.",
+            "supporting_evidence": "Trained a small iris flower classifier notebook in scikit-learn for a machine learning class assignment.",
+            "chunk_id": "chunk_002",
+            "related_job_requirement": "Machine learning fundamentals"
+          }
+        ],
+        "things_to_consider": [
+          "Seniority requirement significantly exceeds documented academic experience."
+        ]
+      },
+      "expect_sufficient_evidence": true,
+      "expect_unsupported_claims": false
+    },
+    {
+      "id": "unsupported_numerical_claims",
+      "category": "unsupported_numerical_claims",
+      "company_name": "",
+      "jd": "Hiring Backend Python Engineer to build REST APIs, PostgreSQL schemas, and automated test suites.",
+      "resume_text": "EXPERIENCE\nBuilt Flask REST APIs backed by PostgreSQL for student course registration.\n\nSKILLS\nPython, Flask, PostgreSQL, unit testing.",
+      "relevant_chunk_substrings": [
+        "Built Flask REST APIs backed by PostgreSQL"
+      ],
+      "mock_matcher_output": {
+        "match_score": 74,
+        "match_summary": "Matches Python, Flask, and PostgreSQL requirements.",
+        "strengths": [
+          {
+            "point": "Flask REST API development",
+            "evidence": "Built Flask REST APIs backed by PostgreSQL for student course registration.",
+            "chunk_id": "chunk_001",
+            "related_job_requirement": "REST APIs and PostgreSQL"
+          }
+        ],
+        "gaps": [],
+        "why_this_matches": [
+          "Built Flask REST APIs with PostgreSQL."
+        ],
+        "recommendations": [
+          {
+            "recommendation": "Quantify that your Flask REST APIs served 500000 users and reduced latency by 65%.",
+            "supporting_evidence": "Built Flask REST APIs serving 500000 users with 65% lower latency.",
+            "chunk_id": "chunk_001",
+            "related_job_requirement": "REST APIs"
+          }
+        ],
+        "things_to_consider": []
+      },
+      "expect_sufficient_evidence": true,
+      "expect_unsupported_claims": true
+    },
+    {
+      "id": "insufficient_retrieval_evidence",
+      "category": "insufficient_retrieval_evidence",
+      "company_name": "",
+      "jd": "Hiring Cloud Security Engineer experienced in IAM policies, SIEM monitoring, and incident response.",
+      "resume_text": "John Doe",
+      "relevant_chunk_substrings": [],
+      "mock_matcher_output": {
+        "match_score": 0,
+        "match_summary": "Insufficient resume text.",
+        "strengths": [],
+        "gaps": [],
+        "why_this_matches": [],
+        "recommendations": [],
+        "things_to_consider": []
+      },
+      "expect_sufficient_evidence": false,
+      "expect_unsupported_claims": false
+    }
+  ]
+}

@@ -1,6 +1,6 @@
-# 🛡️ JobShield v2.0
+# 🛡️ JobShield 3.0
 
-### Agentic Job Verification & Hybrid-RAG Career Copilot
+### Evidence-Grounded, Conditionally Routed Agentic Career Intelligence System
 
 [![Python](https://img.shields.io/badge/Python-3.11%2B-blue?logo=python&logoColor=white)](https://www.python.org/)
 [![LangGraph](https://img.shields.io/badge/Orchestration-LangGraph-1C3C3C?logo=langchain&logoColor=white)](https://github.com/langchain-ai/langgraph)
@@ -8,348 +8,182 @@
 [![Streamlit](https://img.shields.io/badge/UI-Streamlit-FF4B4B?logo=streamlit&logoColor=white)](https://streamlit.io/)
 [![Pydantic](https://img.shields.io/badge/Validation-Pydantic-E92063)](https://docs.pydantic.dev/)
 
-> **Company Web Check → Hybrid Resume Retrieval → Structured Job Match → Grounded Critic**
+> **Risk Gate → Conditional Company Web Check → Section-Aware Hybrid RAG → Grounded ATS Matcher → Deterministic Evidence Validator → Conditional Critic → Final Report**
 
-JobShield is an AI-powered job verification and resume-matching application. It combines job-risk analysis, live company web search, hybrid retrieval over resume content, structured LLM reasoning, and a critic/refinement pass in a LangGraph workflow.
-
-The goal is to help candidates investigate suspicious recruitment signals and understand how their documented experience relates to a job description—without treating safety concerns as qualifications or inventing candidate experience.
+JobShield 3.0 is an upgrade to the JobShield career verification and resume-matching application. It combines heuristic job-scam risk analysis, conditional company web lookup, section-aware Hybrid RAG over resume chunks, Pydantic structured output with chunk-level citations, deterministic evidence validation, conditional critic refinement, and PII-safe observability on Groq's free tier.
 
 ---
 
-## ✨ Features
+## 🏗️ JobShield 3.0 Architecture
 
-### 🛡️ Job risk analysis and confirmation
+After resume parsing (`resume/parser.py`, `resume/cleaner.py`) and the optional high-risk confirmation gate (`risk/analyzer.py`, `analysis/analyzer.py`), `app.py` invokes the compiled LangGraph workflow in `agent_pipeline.py`.
 
-- Analyzes job descriptions for suspicious recruitment signals such as upfront fees, deposits, requests for sensitive identity or financial information, OTP requests, and unrealistic guarantees.
-- Produces a **risk signal score from 0–100**. This is not a probability that a job is fraudulent.
-- Derives the risk level and high-risk confirmation requirement deterministically from the validated score.
-- Pauses the matching workflow when confirmation is required, allowing the user to review the explanations before continuing.
-
-Risk analysis is a signal-detection aid, not proof that an employer or vacancy is fraudulent.
-
-### 🌐 Company web verification
-
-- Accepts an optional company name.
-- Uses DuckDuckGo search results to gather a small set of public company, careers, and review references.
-- Passes the retrieved snippets and job context to an LLM verification node for a concise summary.
-- Displays the verification summary and execution trace in the Streamlit interface.
-
-Web search coverage is limited and results can be incomplete or outdated. It does not independently certify a company's legitimacy.
-
-### 🔎 Hybrid RAG resume matching
-
-The matcher retrieves relevant resume sections before generating the job-fit analysis:
-
-1. Splits the cleaned resume into paragraph-sized chunks.
-2. Ranks chunks lexically using **BM25**.
-3. Ranks chunks using **TF-IDF vectors and cosine similarity**.
-4. Combines both rankings using **Reciprocal Rank Fusion (RRF)**.
-5. Supplies the top retrieved chunks to the structured matching model.
-
-This is a lightweight hybrid retrieval pipeline; the cosine retrieval uses TF-IDF rather than a neural embedding model.
-
-### 🎯 Structured, evidence-oriented matching
-
-The matching output includes:
-
-- Match score and summary
-- Strengths with resume evidence
-- Gaps tied to job requirements
-- Requirement-to-resume explanations
-- Resume improvement suggestions
-- Additional considerations
-
-Pydantic structured output constrains the response shape. The prompts instruct the model to use explicit resume evidence, avoid invented skills or metrics, and keep safety-related requests separate from qualification matching.
-
-### 🧪 Grounding critic
-
-A third LangGraph node reviews draft resume-improvement suggestions against the retrieved resume chunks and refines them. This is an additional grounding pass, not a mathematical guarantee of zero hallucinations; users should review generated suggestions before using them.
-
-### 📊 Execution trace and telemetry
-
-The Streamlit interface surfaces:
-
-- Pipeline token telemetry
-- An estimated context-reduction percentage
-- An estimated run-cost figure
-- Per-node execution trace and latency
-- Company web-verification summary
-- Retrieved resume chunks
-
-**Telemetry caveat:** token counts can include estimates when provider usage metadata is unavailable. The context-reduction figure is calculated from text length, not an exact tokenizer measurement. The displayed cost is an estimate based on the implementation's simplified rate assumption, not a billing quote from Groq.
-
-### ⚡ Model selection and caching
-
-- Queries the Groq models endpoint to select from configured fast and stronger model candidates, with fallback candidates if the lookup is unavailable.
-- Uses a Streamlit data cache for repeated pipeline calls with identical inputs.
-- Uses structured output for the main matching response.
-
----
-
-## 🏗️ System Architecture
-
-The application runs a sequential three-node LangGraph workflow after resume parsing and the optional risk-confirmation gate.
-
-~~~mermaid
+```mermaid
 flowchart TD
-    A[Streamlit UI] --> B[Resume PDF / DOCX]
-    B --> C[Text Extraction & Cleaning]
-    A --> D[Job Description + Company Name]
-    D --> E[Job Risk Analysis]
-    C --> F{High-risk confirmation required?}
-    E --> F
-    F -->|Yes| G[User Reviews & Confirms]
-    F -->|No / Confirmed| H[LangGraph Workflow]
-    G --> H
-    H --> I[Agent 1: Company Web Verifier]
-    I --> J[Agent 2: Hybrid RAG Matcher]
-    J --> K[Agent 3: Grounding Critic]
-    K --> L[Pydantic-shaped Match Output]
-    L --> M[Results, Trace & Telemetry]
-~~~
+    UI[Streamlit UI: Resume + JD + Optional Company] --> RiskGate{Risk Analysis Enabled & Score >= 70?}
+    RiskGate -->|Yes, unconfirmed| Confirm[User Reviews & Confirms Safety Gate]
+    Confirm --> GraphStart
+    RiskGate -->|No or Confirmed| GraphStart((START))
 
-### The three LangGraph nodes
+    GraphStart --> RouteCompany{Company Name Provided?}
+    RouteCompany -->|Yes| WebVerifier[web_verifier: DuckDuckGo + Fast LLM Summary]
+    RouteCompany -->|No| Matcher
+    WebVerifier --> Matcher[hybrid_rag_matcher: Hybrid RAG + Structured ReasoningOutput]
 
-| Node | Responsibility | Implementation |
+    Matcher --> Validator[evidence_validator: Deterministic Chunk & Claim Grounding Check]
+    Validator --> RouteCritic{Sufficient Evidence & Review Needed?}
+
+    RouteCritic -->|Insufficient Evidence| Finalize[finalize_report: Normalize State & Telemetry]
+    RouteCritic -->|Sufficient & Grounded| Finalize
+    RouteCritic -->|Sufficient & Needs Review| Critic[critic_refiner: Grounded Recommendation Refinement]
+    Critic -->|Success or Fallback on Failure| Finalize
+
+    Finalize --> GraphEnd((END))
+    GraphEnd --> Render[Results, Source Citations, Trace & Free-Tier Telemetry]
+```
+
+### Node & Agent Responsibilities
+
+| Node | Type | Responsibility |
 |---|---|---|
-| **Agent 1 — Web Verifier** | Gather public company references and summarize them with job/risk context | DuckDuckGo Search (ddgs) + Groq chat model |
-| **Agent 2 — Hybrid RAG Matcher** | Retrieve relevant resume chunks and generate structured job matching | BM25 + TF-IDF cosine similarity + RRF + Pydantic |
-| **Agent 3 — Grounding Critic** | Review and refine resume-improvement suggestions against retrieved evidence | Groq chat model + retrieved resume chunks |
+| `web_verifier` | Conditional LLM + Search | Runs DuckDuckGo search (`ddgs`) when `company_name` is supplied; retains `source_title`, `source_url`, `evidence_snippet`, and `verification_status`. Never presents LLM synthesis as independent employer verification. |
+| `hybrid_rag_matcher` | Retrieval + Structured LLM | Runs section-aware Hybrid RAG (`matching/retriever.py`), generates `ReasoningOutput` with retry/fallback handling, strips safety terms, and short-circuits safely if zero chunks are retrieved. |
+| `evidence_validator` | Deterministic Guardrail | Checks chunk sufficiency, JD relevance overlap, valid `chunk_id` citations, textual evidence overlap, and unsupported numeric claims (`matching/evidence.py`). |
+| `critic_refiner` | Conditional LLM Critic | Executes only when evidence is sufficient and recommendations need grounding review. Rewrites up to 4 grounded recommendations; on error or lower grounding score, preserves the validated matcher output. |
+| `finalize_report` | Deterministic Normalizer | Ensures consistent final state fields, attaches `insufficient_evidence_warning` when triggered, and finalizes PII-safe telemetry (`matching/observability.py`). |
 
-The graph is sequential: Web Verifier → Hybrid RAG Matcher → Grounding Critic.
+### Conditional Routing Rules
 
----
-
-## 🧠 Engineering Decisions
-
-| Engineering concern | JobShield approach |
-|---|---|
-| Separate safety from qualification fit | Risk analysis and resume matching are separate stages; safety signals are not intended to affect the match score |
-| Reduce irrelevant resume context | Hybrid retrieval selects a small set of relevant resume chunks |
-| Combine lexical and vector-style retrieval | BM25 and TF-IDF cosine rankings are fused with RRF |
-| Constrain model responses | Pydantic schemas define the expected structured matching output |
-| Reduce unsupported resume edits | A critic node reviews improvement suggestions against retrieved resume text |
-| Handle model availability | Runtime model discovery and fallback candidates are used |
-| Avoid repeated pipeline work | Streamlit caching reuses results for identical cached inputs |
-| Make execution easier to inspect | The UI exposes node traces, retrieved chunks, and approximate telemetry |
+- **Input Routing (`route_company_verification`):** Executes `web_verifier` only when a non-empty `company_name` is provided; otherwise skips external web search and sets `verification_status="skipped"`.
+- **Post-Validation Routing (`route_after_evidence_validation`):**
+  - `is_sufficient == False` (or matcher failed) → routes directly to `finalize_report` (skips `critic_refiner` so suggestions are never manufactured) and attaches an explicit `insufficient_evidence_warning`.
+  - `is_sufficient == True` and `requires_critic_review == True` → routes to `critic_refiner`.
+  - `is_sufficient == True` and `requires_critic_review == False` → routes directly to `finalize_report`.
 
 ---
 
-## 📂 Project Structure
+## 🔎 Hybrid Retrieval Architecture (`matching/retriever.py`)
 
-~~~text
-JobShield/
-├── app.py                  # Streamlit UI, session state, risk gate, cache and telemetry
-├── agent_pipeline.py       # LangGraph workflow, hybrid retrieval, model selection and critic
-├── ai/
-│   ├── reasoner.py         # Structured reasoning response parsing and validation
-│   └── router.py           # Primary/fallback Groq model routing
-├── analysis/
-│   └── analyzer.py         # Risk-analysis integration and reasoning filters
-├── risk/
-│   └── analyzer.py         # Risk score generation and deterministic risk classification
-├── resume/
-│   ├── parser.py           # PDF and DOCX text extraction
-│   └── cleaner.py          # Resume text normalization
-├── job/
-│   ├── loader.py           # Job data loading
-│   └── schema.py           # Job data model
-├── data/                   # Project data
-├── requirements.txt        # Python dependencies
-└── README.md
-~~~
+1. **Section-Aware Chunking (`split_resume_into_chunks`):** Splits resumes by section headers (`Experience`, `Skills`, `Projects`, `Education`, etc.) and paragraph/line limits while preserving `chunk_id` (`chunk_001`, ...), `section`, and original `text`.
+2. **Sparse Lexical Retrieval:** Computes `BM25Okapi` scores over tokenized resume chunks.
+3. **Dense Neural Retrieval (with Lexical Fallback):** Lazily loads and process-caches `sentence-transformers/all-MiniLM-L6-v2` once via `get_dense_encoder()` so models are never downloaded per request. If `sentence-transformers` is unavailable, disabled (`JOBSHIELD_DISABLE_DENSE=1`), or fails to load/encode, retrieval gracefully falls back to TF-IDF cosine similarity (`bm25+tfidf+rrf`), never mislabeling TF-IDF as neural embeddings.
+4. **Reciprocal Rank Fusion (RRF):** Combines BM25 and dense (or TF-IDF fallback) rankings using configurable `rrf_k=60`.
+5. **Optional Lightweight Reranking:** Deterministic bigram + keyword-coverage + section signal reranking (`rerank_mode="lightweight"`), requiring zero extra model downloads.
 
 ---
 
-## 🛠️ Tech Stack
+## 🛡️ Evidence-Grounding Mechanism (`matching/schemas.py`, `matching/evidence.py`)
 
-- **Language:** Python
-- **Orchestration:** LangGraph
-- **LLM inference:** Groq, LangChain-Groq
-- **Models:** Runtime-selected Groq chat models (candidate list configured in agent_pipeline.py)
-- **Structured validation:** Pydantic
-- **Retrieval:** rank-bm25, scikit-learn TF-IDF, cosine similarity, NumPy
-- **Web search:** DuckDuckGo Search (ddgs)
-- **UI:** Streamlit
-- **Resume parsing:** pypdf, python-docx
-- **Configuration:** python-dotenv
+- **Structured Citations:** `StrengthItem` and `RecommendationItem` record `supporting_evidence`, `chunk_id`, `evidence_confidence`, `validation_status`, and `related_job_requirement`, while preserving backward-compatible `resume_improvements: List[str]` and `evidence: str` fields on `ReasoningOutput`.
+- **Company Research Provenance:** `WebVerificationResult` stores `company_name`, `verification_status`, `summary`, a `disclaimer`, and `sources` (`source_title`, `source_url`, `evidence_snippet`, `verification_status`).
+- **Deterministic Checks:** `validate_evidence()` verifies retrieved chunk sufficiency, unknown `chunk_id` citations, evidence overlap against retrieved chunks, safety-term leakage, and numeric claims absent from retrieved chunks.
 
 ---
 
-## 🚀 Quickstart
+## 📊 Observability & Free-Tier Telemetry (`matching/observability.py`)
 
-### 1. Clone the repository
+- Tracks `request_id`, per-node execution (`node_executions` with `status`, `duration_ms`, `model`), `retrieval_duration_ms`, `retrieved_chunk_count`, `retrieval_mode`, `routing_decisions`, `retry_count`, and `failure_details`.
+- **Honest Token & Billing Reporting:** Extracts `usage_metadata` / `token_usage` only when returned by the provider; marks unavailable counts as `token_usage_status="unavailable"` instead of inventing estimates, and reports Groq usage accurately as `Groq Free Tier` (`Free Tier ($0.00)`).
+- **PII-Safe Redaction:** `redact_sensitive_text()` masks Groq API keys, bearer tokens, emails, and phone numbers, and avoids logging complete resumes.
 
-~~~bash
+---
+
+## 🧪 Evaluation Methodology & Measured Benchmark (`evaluation/`)
+
+The evaluation suite (`evaluation/dataset/benchmark.json`) includes 7 documented scenarios covering strong skill matches, missing mandatory skills, partial matches, irrelevant resume content, missing experience, unsupported numerical claims, and insufficient retrieval evidence.
+
+Run the deterministic evaluation suite locally (no paid API or LLM-as-a-judge required):
+
+```bash
+python -m evaluation.run_evaluation
+```
+
+This writes a machine-readable JSON report to `evaluation/reports/latest_eval.json`.
+
+### Actual Measured Results (`evaluation/reports/latest_eval.json`, `k=2`, dense disabled / lexical RRF)
+
+**Retrieval Benchmark (5 cases with ground-truth relevant chunks):**
+
+| Strategy | Precision@2 | Recall@2 | MRR | Avg Latency (ms) |
+|---|---:|---:|---:|---:|
+| `bm25_only` | 0.7000 | 0.9000 | 1.0000 | 0.300 |
+| `tfidf_cosine_only` | 0.7000 | 0.9000 | 1.0000 | 8.080 |
+| `hybrid_bm25_tfidf_rrf` (+ lightweight rerank) | **0.8000** | **1.0000** | **1.0000** | 2.823 |
+
+**Deterministic Grounding & System Benchmark (7 cases, mocked LLM/web responses):**
+
+- `structured_output_validity_rate`: `1.0`
+- `missing_evidence_handling_rate`: `1.0` (both `irrelevant_resume_content` and `insufficient_retrieval_evidence` produced `insufficient_evidence_warning` and skipped `critic_refiner`)
+- `unsupported_claim_detection_rate`: `1.0` (`unsupported_numerical_claims` triggered `critic_refiner`, which removed fabricated metrics)
+- `avg_evidence_coverage`: `0.7143` (1.0 across the 5 sufficient-evidence cases; 0.0 on the 2 insufficient-evidence cases)
+- `avg_unsupported_claim_rate` (post-pipeline): `0.0`
+- `avg_execution_latency_ms`: `8.58` ms
+- `avg_agent_execution_count`: `2.43`
+- `token_usage`: `unavailable (mocked LLM responses without provider usage metadata)`
+- `failure_rate`: `0.0`
+
+*(To also benchmark local `sentence-transformers/all-MiniLM-L6-v2` embeddings when the model is cached or online, run `python -m evaluation.run_evaluation --include-dense`.)*
+
+---
+
+## ✅ Running Tests
+
+All unit and integration tests mock external Groq and DuckDuckGo dependencies and run offline:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+Test modules in `tests/`:
+- `tests/test_retriever.py` — section chunking, dense retrieval, RRF, lazy model caching, and lexical fallback on embedding failure.
+- `tests/test_schemas_and_evidence.py` — Pydantic schema validation/backward compatibility, insufficient evidence detection, and unsupported numeric claim checks.
+- `tests/test_observability_and_existing.py` — PII/key redaction, honest token tracking, free-tier telemetry, resume cleaner, safety filter, mocked risk analysis, and evaluation runner.
+- `tests/test_langgraph_pipeline.py` — deterministic routing, company verification skipping, insufficient-evidence critic skipping, critic failure fallback, retry/fallback on invalid model output, missing API key error, and full-graph integration.
+
+---
+
+## 🚀 Installation, Environment Variables & Deployment
+
+### Local Setup
+
+```bash
 git clone https://github.com/rajdeep-senapati/JobShield.git
 cd JobShield
-~~~
-
-### 2. Create and activate a virtual environment
-
-**Windows PowerShell**
-
-~~~powershell
 python -m venv .jobshield-env
-.\.jobshield-env\Scripts\Activate.ps1
-~~~
-
-**macOS / Linux**
-
-~~~bash
-python -m venv .jobshield-env
-source .jobshield-env/bin/activate
-~~~
-
-### 3. Install dependencies
-
-~~~bash
-python -m pip install --upgrade pip
+# Windows PowerShell: .\.jobshield-env\Scripts\Activate.ps1
+# macOS/Linux: source .jobshield-env/bin/activate
 pip install -r requirements.txt
-~~~
+```
 
-### 4. Configure the Groq API key
+### Environment Variables
 
-Create a .env file in the repository root:
+Create `.env` in the repository root (never commit secrets):
 
-~~~env
+```env
 GROQ_API_KEY=your_groq_api_key
-~~~
+# Optional: set to 1 to force lexical BM25 + TF-IDF retrieval without loading sentence-transformers
+# JOBSHIELD_DISABLE_DENSE=1
+```
 
-Never commit your API key. The repository's .gitignore excludes local environment files and Streamlit secrets.
+### Run Locally
 
-### 5. Run JobShield
-
-~~~bash
+```bash
 streamlit run app.py
-~~~
+```
 
-Open the local URL printed by Streamlit.
+### Streamlit Community Cloud Deployment
 
----
-
-## ☁️ Deploy on Streamlit Community Cloud
-
-1. Push the project to GitHub.
-2. Sign in to [Streamlit Community Cloud](https://share.streamlit.io/) with GitHub.
-3. Create an app using this repository, the main branch, and app.py as the entry point.
-4. In the app's **Settings → Secrets**, add:
-
-~~~toml
-GROQ_API_KEY = "your_groq_api_key"
-~~~
-
-5. Deploy the app.
-
-Check the current [Streamlit Community Cloud documentation](https://docs.streamlit.io/deploy/streamlit-community-cloud) for availability, resource limits, and deployment settings.
+1. Push the branch you intend to deploy to GitHub.
+2. In Streamlit Community Cloud, set the entry point to `app.py`.
+3. Add `GROQ_API_KEY = "your_groq_api_key"` under **Settings → Secrets**.
+4. Ensure Python `3.11+` is selected in app settings.
 
 ---
 
-## 🧪 Validation Scenarios
+## ⚠️ Known Limitations
 
-Use these scenarios when manually validating a deployment:
-
-### High-risk job description
-
-Use a sample posting containing suspicious requests such as a registration payment, security deposit, OTP, or sensitive financial details.
-
-Expected flow:
-
-~~~text
-Resume + Job Description
-        ↓
-Risk Analysis
-        ↓
-High-risk score
-        ↓
-Confirmation screen
-        ↓
-User chooses to continue
-        ↓
-LangGraph matching workflow
-~~~
-
-### Standard job description
-
-Use a conventional job description with explicit skills and responsibilities.
-
-Expected flow:
-
-~~~text
-Resume + Job Description
-        ↓
-Risk Analysis
-        ↓
-Company Web Verification
-        ↓
-Hybrid Resume Retrieval
-        ↓
-Structured Match + Grounding Critic
-        ↓
-Strengths, Gaps & Improvements
-~~~
-
-The repository should be treated as an actively developed project. Run and verify these scenarios in the target environment; do not interpret example scores as guaranteed outputs.
-
----
-
-## ⚠️ Limitations
-
-- Company verification depends on a limited set of public search results and LLM interpretation; it is not a comprehensive background check.
-- A risk score indicates detected signals, not a definitive scam classification or probability.
-- Hybrid retrieval uses BM25 and TF-IDF cosine similarity, not a neural embedding database.
-- The critic is a second-pass review and cannot guarantee that every generated statement is correct.
-- Telemetry includes estimates where exact provider usage is unavailable; cost is approximate.
-- Matching quality depends on the clarity and completeness of the uploaded resume and job description.
-- Job descriptions are pasted by the user; automated job discovery and full job-page extraction are not currently part of the documented workflow.
-- JobShield is decision support and does not replace independent employer verification or the candidate's judgment.
-
----
-
-## 🔮 Potential Next Steps
-
-- Add automated unit and integration tests for retrieval, schemas, risk gating, and model fallback.
-- Add source citations and stronger evidence checks for web verification.
-- Evaluate retrieval quality with a labelled resume/JD test set.
-- Add robust error handling and retry policies for external search and model calls.
-- Add persistence for saved analyses and user history.
-- Track actual token usage and provider-specific pricing more precisely.
-- Add job URL ingestion and controlled page extraction.
-
----
-
-## 🧪 RAG Evaluation & Retrieval Ablation (`rag_eval.py`)
-
-Benchmarked across multi-domain resume/JD pairs (`k=2`) comparing standalone lexical and vector retrievers against **Hybrid Reciprocal Rank Fusion (BM25 + Cosine RRF)**, paired with an automated **LLM-as-a-Judge Faithfulness** check:
-
-| Retrieval Strategy | Precision@2 | Recall@2 | MRR | Avg Latency |
-| :--- | :---: | :---: | :---: | :---: |
-| Sparse Only (`BM25`) | 0.500 | 0.500 | 0.833 | 1.22 ms |
-| Dense/Vector Only (`TF-IDF Cosine`) | 0.667 | 0.667 | 0.833 | 18.07 ms |
-| **Hybrid RAG (`BM25 + Cosine RRF`)** | **0.667** | **0.667** | **0.833** | **3.63 ms** |
-
-* **Generation Faithfulness Score:** `1.00 / 1.00` (`0` hallucinated skills or metrics verified by automated grounding judge across LangGraph critic outputs).
-* **End-to-End Pipeline Unit Cost:** `2,262` tokens (`$0.00057` per full multi-agent evaluation).
-* **Key Takeaway:** Hybrid RRF improves Precision@2 and Recall@2 by **+33.4%** over pure lexical BM25 while keeping retrieval latency at **3.63 ms**—a 5x speedup over cold-start dense TF-IDF scoring alone.
-* Reproduce locally via `python rag_eval.py`.
-
----
-
-## 👤 Author
-
-**Rajdeep Senapati**
-
-B.Tech — Computer Science (Data Science)  
-Heritage Institute of Technology, Kolkata
-
-- [GitHub](https://github.com/rajdeep-senapati)
-- [LinkedIn](https://www.linkedin.com/in/rajdeep-senapati)
-- [Portfolio](https://rajdeep-senapati.vercel.app)
-
----
-
-## 📌 Project Status
-
-**JobShield v2.0 — Active Development**
-
-The repository contains a Streamlit application with a risk-analysis and confirmation stage, a sequential three-node LangGraph workflow, hybrid resume retrieval, structured job matching, a grounding-critic pass, and execution telemetry.
+- Company web verification relies on up to 3 DuckDuckGo search snippets and does not independently certify employer legitimacy.
+- Risk scores (`0–100`) reflect detected heuristic/LLM signals, not scam probability.
+- Deterministic evidence validation checks chunk availability, token/stem overlap, safety terms, and numeric claims; subtle semantic paraphrases or domain synonyms may still require human judgment.
+- First-time dense retrieval with `sentence-transformers/all-MiniLM-L6-v2` requires downloading or caching the model (~90 MB); offline/constrained environments automatically fall back to `BM25 + TF-IDF RRF`.
+- When Groq does not return token usage metadata on structured calls, token counts are reported as `unavailable` rather than estimated.
