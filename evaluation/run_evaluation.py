@@ -32,12 +32,19 @@ def run_all_evaluations(
         "benchmark_suite": "JobShield 3.0 Evaluation Framework",
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "benchmark_dataset": str(benchmark_path),
+        "configuration": {
+            "top_k": top_k,
+            "dense_retrieval_enabled": include_dense,
+            "dense_model": "sentence-transformers/all-MiniLM-L6-v2" if include_dense else None,
+        },
         "notes": {
             "retrieval": "Measured deterministically across benchmark cases with ground-truth relevant chunks.",
             "grounding_and_system": (
                 "Measured deterministically via the conditional LangGraph workflow with mocked "
-                "LLM/web responses (no paid API or LLM-as-a-judge service required)."
+                "LLM/web responses (no paid API or LLM-as-a-judge service required). "
+                "Does not represent live LLM quality."
             ),
+            "latency": "Measured latencies are hardware- and runtime-dependent (including local CPU and model cache warm-up).",
         },
         "retrieval_metrics": retrieval_results,
         "grounding_and_system_metrics": grounding_results,

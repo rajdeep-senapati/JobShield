@@ -31,7 +31,7 @@ class _MockLLM:
         self._matcher_payload = matcher_payload
         self._critic_payload = critic_payload or {"recommendations": []}
 
-    def with_structured_output(self, schema_cls: Any) -> _MockStructuredRunnable:
+    def with_structured_output(self, schema_cls: Any, **_kwargs) -> _MockStructuredRunnable:
         if schema_cls.__name__ == "ReasoningOutput":
             return _MockStructuredRunnable(self._matcher_payload, schema_cls)
         return _MockStructuredRunnable(self._critic_payload, schema_cls)
@@ -69,17 +69,23 @@ def evaluate_grounding_and_system(
     """
     Runs deterministic end-to-end grounding and system telemetry evaluation across
     the benchmark dataset using mocked LLM/web dependencies (no paid API calls).
+    Verifies final outputs after critic execution and separates detection from correction.
     """
     cases = load_benchmark_cases(benchmark_path)
     per_case: List[Dict[str, Any]] = []
 
     coverages: List[float] = []
-    unsupported_rates: List[float] = []
+    final_unresolved_claim_rates: List[float] = []
+    final_cases_with_unresolved = 0
     valid_outputs = 0
     missing_evidence_cases = 0
     missing_evidence_handled = 0
+
     unsupported_expected_cases = 0
-    unsupported_detected_correctly = 0
+    unsupported_detected_pre_critic = 0
+    critic_correction_attempts = 0
+    critic_corrected_fully = 0
+
     latencies_ms: List[float] = []
     agent_exec_counts: List[int] = []
     failures = 0
@@ -87,12 +93,9 @@ def evaluate_grounding_and_system(
 
     for case in cases:
         matcher_payload = case.get("mock_matcher_output", {})
-        # Provide a grounded critic response for cases where critic should refine
-        grounded_critic = {
-            "recommendations": matcher_payload.get("recommendations", [])
-        }
-        if case["id"] == "unsupported_numerical_claims":
-            # Simulate critic stripping fabricated numbers when reviewing
+        if "mock_critic_output" in case:
+            grounded_critic = case["mock_critic_output"]
+        elif case["id"] == "unsupported_numerical_claims":
             grounded_critic = {
                 "recommendations": [
                     {
@@ -102,6 +105,10 @@ def evaluate_grounding_and_system(
                         "related_job_requirement": "REST APIs and PostgreSQL",
                     }
                 ]
+            }
+        else:
+            grounded_critic = {
+                "recommendations": matcher_payload.get("recommendations", [])
             }
 
         fast_llm = _MockLLM("mock-fast-llm", matcher_payload, grounded_critic)
@@ -142,33 +149,56 @@ def evaluate_grounding_and_system(
         except Exception:
             schema_valid = False
 
+        telemetry = state.get("telemetry") or {}
+        node_execs = telemetry.get("node_executions", [])
+        pre_critic_entry = next(
+            (n for n in node_execs if n.get("node") == "evidence_validator"),
+            {},
+        )
+        pre_critic_unsupported = int(pre_critic_entry.get("unsupported_claims", 0))
+
         validation = state.get("evidence_validation") or {}
         coverage = float(validation.get("evidence_coverage", 0.0))
         coverages.append(coverage)
 
-        unsupported_claims = validation.get("unsupported_claims", [])
+        final_unsupported_claims = validation.get("unsupported_claims", [])
+        final_unsupported_count = len(final_unsupported_claims)
         total_claims = max(
             1,
             len(reasoning.get("recommendations", []))
-            + len(reasoning.get("strengths", [])),
+            + len(reasoning.get("strengths", []))
+            + len(reasoning.get("why_this_matches", []))
+            + (1 if reasoning.get("match_summary") else 0),
         )
-        unsupported_rate = min(1.0, len(unsupported_claims) / float(total_claims))
-        unsupported_rates.append(unsupported_rate)
+        final_claim_rate = min(1.0, final_unsupported_count / float(total_claims))
+        final_unresolved_claim_rates.append(final_claim_rate)
+        if final_unsupported_count > 0:
+            final_cases_with_unresolved += 1
 
         if case.get("expect_unsupported_claims", False):
             unsupported_expected_cases += 1
-            # For unsupported_numerical_claims, verify either pre-critic flagged it OR critic corrected it
-            routing = state.get("routing_decisions", [])
-            if unsupported_claims or any("needs_review->critic_refiner" in r for r in routing):
-                unsupported_detected_correctly += 1
+            if pre_critic_unsupported > 0:
+                unsupported_detected_pre_critic += 1
+
+        if pre_critic_unsupported > 0:
+            critic_correction_attempts += 1
+            if final_unsupported_count == 0:
+                critic_corrected_fully += 1
 
         expect_sufficient = bool(case.get("expect_sufficient_evidence", True))
         routing = state.get("routing_decisions", [])
         critic_executed = any(r == "critic:executed" for r in routing)
+        critic_rejected = any(
+            r == "critic:rejected_unresolved_or_lower_grounding" for r in routing
+        )
         warning_present = bool(state.get("insufficient_evidence_warning"))
         if not expect_sufficient:
             missing_evidence_cases += 1
-            if warning_present and not critic_executed and not validation.get("is_sufficient", True):
+            if (
+                warning_present
+                and not critic_executed
+                and not validation.get("is_sufficient", True)
+            ):
                 missing_evidence_handled += 1
 
         executed_agents = sum(
@@ -178,7 +208,7 @@ def evaluate_grounding_and_system(
         )
         agent_exec_counts.append(executed_agents)
 
-        tokens = (state.get("telemetry") or {}).get("tokens")
+        tokens = telemetry.get("tokens")
         if isinstance(tokens, int):
             reported_tokens_list.append(tokens)
 
@@ -190,8 +220,10 @@ def evaluate_grounding_and_system(
                 "is_sufficient_evidence": validation.get("is_sufficient"),
                 "expect_sufficient_evidence": expect_sufficient,
                 "evidence_coverage": round(coverage, 4),
-                "unsupported_claims_count": len(unsupported_claims),
+                "pre_critic_unsupported_claims_count": pre_critic_unsupported,
+                "final_unsupported_claims_count": final_unsupported_count,
                 "critic_executed": critic_executed,
+                "critic_rejected": critic_rejected,
                 "insufficient_evidence_warning_present": warning_present,
                 "routing_decisions": routing,
                 "agent_execution_count": executed_agents,
@@ -204,20 +236,36 @@ def evaluate_grounding_and_system(
     total = max(len(cases), 1)
     return {
         "evaluation_mode": "deterministic_mocked_pipeline",
+        "disclaimer": (
+            "LLM and web search responses are deterministic mocks; metrics evaluate "
+            "retrieval, deterministic validation, conditional routing, and fallback logic, "
+            "not live LLM quality."
+        ),
         "cases_evaluated": len(cases),
         "generation_metrics": {
+            "unsupported_claim_detection_rate": round(
+                (unsupported_detected_pre_critic / float(unsupported_expected_cases))
+                if unsupported_expected_cases
+                else 1.0,
+                4,
+            ),
+            "unsupported_claim_correction_rate": round(
+                (critic_corrected_fully / float(critic_correction_attempts))
+                if critic_correction_attempts
+                else 1.0,
+                4,
+            ),
+            "final_unresolved_unsupported_claim_rate": round(
+                safe_mean(final_unresolved_claim_rates), 4
+            ),
+            "final_cases_with_unresolved_claims_rate": round(
+                final_cases_with_unresolved / float(total), 4
+            ),
             "avg_evidence_coverage": round(safe_mean(coverages), 4),
-            "avg_unsupported_claim_rate": round(safe_mean(unsupported_rates), 4),
             "structured_output_validity_rate": round(valid_outputs / float(total), 4),
             "missing_evidence_handling_rate": round(
                 (missing_evidence_handled / float(missing_evidence_cases))
                 if missing_evidence_cases
-                else 1.0,
-                4,
-            ),
-            "unsupported_claim_detection_rate": round(
-                (unsupported_detected_correctly / float(unsupported_expected_cases))
-                if unsupported_expected_cases
                 else 1.0,
                 4,
             ),

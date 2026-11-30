@@ -207,7 +207,10 @@ def hybrid_retrieve_chunks(
 
 
 class _CriticOutput(BaseModel):
-    recommendations: List[RecommendationItem] = Field(default_factory=list)
+    match_summary: Optional[str] = None
+    strengths: Optional[List[StrengthItem]] = None
+    why_this_matches: Optional[List[str]] = None
+    recommendations: Optional[List[RecommendationItem]] = None
 
 
 def _extract_json_dict(raw_text: str) -> Dict[str, Any]:
@@ -773,70 +776,67 @@ def build_jobshield_graph(
         ]
 
         critic_prompt = (
-            "You are a Grounding Critic. Review the draft resume recommendations and rewrite up to 4 "
-            "actionable, ATS-optimized recommendations grounded 100% in the retrieved resume chunks below "
-            "(zero fabricated tools, metrics, or numbers). Each recommendation MUST reference a valid chunk_id, "
-            "quote supporting_evidence from that chunk, and state the related_job_requirement.\n"
-            'Return ONLY valid JSON matching {"recommendations": [{"recommendation": "...", '
+            "You are a Grounding Critic. Review the draft match evaluation and correct ALL unsupported claims "
+            "across match_summary, strengths, why_this_matches, and recommendations so every claim is grounded "
+            "100% in the retrieved resume chunks below (zero fabricated tools, metrics, or numbers). "
+            "Each strength and recommendation MUST reference a valid chunk_id, quote supporting_evidence from that chunk, "
+            "and state the related_job_requirement.\n"
+            'Return ONLY valid JSON matching {"match_summary": "...", "strengths": [...], '
+            '"why_this_matches": ["..."], "recommendations": [{"recommendation": "...", '
             '"supporting_evidence": "...", "chunk_id": "chunk_001", "related_job_requirement": "..."}]} '
             "with no markdown tables, headings, or extra prose.\n\n"
             f"Validation Issues Found:\n{json.dumps(original_validation.get('unsupported_claims', []))}\n\n"
+            f"Draft match_summary:\n{original_reasoning.get('match_summary', '')}\n\n"
+            f"Draft strengths:\n{json.dumps(original_reasoning.get('strengths', []), indent=2)}\n\n"
+            f"Draft why_this_matches:\n{json.dumps(original_reasoning.get('why_this_matches', []), indent=2)}\n\n"
             f"Draft Recommendations:\n{json.dumps(draft_recs, indent=2)}\n\n"
             f"Retrieved Resume Chunks:\n{grounded_context}"
         )
 
         try:
-            refined_recs: List[RecommendationItem] = []
+            critic_model_out: Optional[_CriticOutput] = None
             critic_usage = extract_provider_token_usage(None)
             try:
-                critic_out, critic_usage = _invoke_structured_with_usage(
+                raw_critic, critic_usage = _invoke_structured_with_usage(
                     fast_llm, _CriticOutput, critic_prompt
                 )
-                if isinstance(critic_out, _CriticOutput):
-                    refined_recs = critic_out.recommendations
-                elif isinstance(critic_out, dict):
-                    refined_recs = _CriticOutput.model_validate(
-                        critic_out
-                    ).recommendations
+                if isinstance(raw_critic, _CriticOutput):
+                    critic_model_out = raw_critic
+                elif isinstance(raw_critic, dict):
+                    critic_model_out = _CriticOutput.model_validate(raw_critic)
             except Exception:
                 res = fast_llm.invoke(critic_prompt)
                 critic_usage = extract_provider_token_usage(res)
                 content = str(getattr(res, "content", res) or "").strip()
-                if "{" in content:
-                    try:
-                        parsed = _extract_json_dict(content)
-                        refined_recs = _CriticOutput.model_validate(
-                            parsed
-                        ).recommendations
-                    except Exception:
-                        refined_recs = []
-                if not refined_recs:
-                    lines = []
-                    for line in content.splitlines():
-                        stripped = line.lstrip("-•* ").strip()
-                        if (
-                            len(stripped) <= 10
-                            or stripped.startswith("|")
-                            or stripped.startswith("#")
-                            or stripped.endswith("**")
-                        ):
-                            continue
-                        lines.append(stripped)
-                    refined_recs = [
-                        RecommendationItem(recommendation=line)
-                        for line in lines[:4]
-                    ]
+                parsed = _extract_json_dict(content)
+                critic_model_out = _CriticOutput.model_validate(parsed)
 
-            if not refined_recs:
-                raise ValueError("Critic returned no usable recommendations.")
+            if critic_model_out is None or (
+                critic_model_out.match_summary is None
+                and critic_model_out.strengths is None
+                and critic_model_out.why_this_matches is None
+                and critic_model_out.recommendations is None
+            ):
+                raise ValueError("Critic returned invalid or empty structured output.")
 
             candidate_reasoning = dict(original_reasoning)
-            candidate_reasoning["recommendations"] = [
-                r.model_dump() for r in refined_recs
-            ]
-            candidate_reasoning["resume_improvements"] = [
-                r.recommendation for r in refined_recs
-            ]
+            if critic_model_out.match_summary is not None:
+                candidate_reasoning["match_summary"] = critic_model_out.match_summary
+            if critic_model_out.strengths is not None:
+                candidate_reasoning["strengths"] = [
+                    s.model_dump() for s in critic_model_out.strengths
+                ]
+            if critic_model_out.why_this_matches is not None:
+                candidate_reasoning["why_this_matches"] = list(
+                    critic_model_out.why_this_matches
+                )
+            if critic_model_out.recommendations is not None:
+                candidate_reasoning["recommendations"] = [
+                    r.model_dump() for r in critic_model_out.recommendations
+                ]
+                candidate_reasoning["resume_improvements"] = [
+                    r.recommendation for r in critic_model_out.recommendations
+                ]
             candidate_reasoning = _filter_reasoning(candidate_reasoning)
 
             revalidated_reasoning, revalidation = validate_evidence(
@@ -846,19 +846,20 @@ def build_jobshield_graph(
                 chunk_records=chunk_records,
             )
 
-            orig_unsupported = len(original_validation.get("unsupported_claims", []))
             orig_coverage = float(original_validation.get("evidence_coverage", 0.0))
             dur_ms = (time.perf_counter() - t0) * 1000.0
-            has_grounded_rec = any(
+            recs_after = revalidated_reasoning.get("recommendations", [])
+            has_grounded_rec = (not recs_after) or any(
                 r.get("validation_status") in {"verified", "partially_verified"}
-                for r in revalidated_reasoning.get("recommendations", [])
+                for r in recs_after
             )
             if (
-                revalidation.evidence_coverage < orig_coverage
-                or len(revalidation.unsupported_claims) > orig_unsupported
+                not revalidation.is_sufficient
+                or len(revalidation.unsupported_claims) > 0
+                or revalidation.evidence_coverage < orig_coverage
                 or not has_grounded_rec
             ):
-                routing.append("critic:rejected_lower_grounding")
+                routing.append("critic:rejected_unresolved_or_lower_grounding")
                 telemetry = record_node_execution(
                     telemetry,
                     node="critic_refiner",
@@ -866,9 +867,10 @@ def build_jobshield_graph(
                     duration_ms=dur_ms,
                     model=fast_model_id,
                     token_usage=critic_usage,
+                    extra={"unresolved_claims": len(revalidation.unsupported_claims)},
                 )
                 trace.append(
-                    f"⚠️ **Agent 3 — Grounding Critic** (output failed re-validation; preserved validated matcher output) · `{dur_ms / 1000:.2f}s`"
+                    f"⚠️ **Agent 3 — Grounding Critic** (critic output had unresolved/lower grounding; preserved validated matcher output) · `{dur_ms / 1000:.2f}s`"
                 )
                 return {
                     "reasoning": original_reasoning,
@@ -891,7 +893,7 @@ def build_jobshield_graph(
                 token_usage=critic_usage,
             )
             trace.append(
-                f"✅ **Agent 3 — Grounding Critic** (`{fast_model_id}` anti-hallucination pass) · `{dur_ms / 1000:.2f}s`"
+                f"✅ **Agent 3 — Grounding Critic** (`{fast_model_id}` grounding review pass) · `{dur_ms / 1000:.2f}s`"
             )
             return {
                 "reasoning": revalidated_reasoning,

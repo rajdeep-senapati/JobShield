@@ -1,6 +1,10 @@
 import json
+import os
+import tempfile
 import unittest
 from unittest.mock import MagicMock
+
+from docx import Document
 
 from analysis.analyzer import _filter_reasoning
 from evaluation.evaluate_grounding import evaluate_grounding_and_system
@@ -12,6 +16,7 @@ from matching.observability import (
     redact_sensitive_text,
 )
 from resume.cleaner import clean_resume_text
+from resume.parser import extract_resume_text
 from risk.analyzer import assess_risk
 
 
@@ -101,6 +106,29 @@ class TestObservabilityAndExistingModules(unittest.TestCase):
         grounding = evaluate_grounding_and_system(use_dense=False)
         self.assertEqual(grounding["generation_metrics"]["structured_output_validity_rate"], 1.0)
         self.assertEqual(grounding["generation_metrics"]["missing_evidence_handling_rate"], 1.0)
+        self.assertIn("unsupported_claim_detection_rate", grounding["generation_metrics"])
+        self.assertIn("unsupported_claim_correction_rate", grounding["generation_metrics"])
+        self.assertIn("final_unresolved_unsupported_claim_rate", grounding["generation_metrics"])
+
+    def test_resume_parser_extracts_docx_and_validates_inputs(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            docx_path = os.path.join(tmpdir, "sample_resume.docx")
+            doc = Document()
+            doc.add_paragraph("EXPERIENCE")
+            doc.add_paragraph("Built Python REST APIs and SQL pipelines.")
+            doc.save(docx_path)
+
+            extracted = extract_resume_text(docx_path)
+            self.assertIn("Built Python REST APIs", extracted)
+
+            bad_path = os.path.join(tmpdir, "resume.txt")
+            with open(bad_path, "w", encoding="utf-8") as fh:
+                fh.write("hello")
+            with self.assertRaises(ValueError):
+                extract_resume_text(bad_path)
+
+            with self.assertRaises(FileNotFoundError):
+                extract_resume_text(os.path.join(tmpdir, "missing.pdf"))
 
 
 if __name__ == "__main__":
