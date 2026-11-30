@@ -370,15 +370,22 @@ if (
 
 if st.session_state.reasoning is None and resume_text and saved_job_text:
     with st.status(
-        "🤖 Executing LangGraph Multi-Agent & Hybrid RAG Pipeline...",
+        "🤖 Executing Conditional LangGraph & Hybrid RAG Pipeline...",
         expanded=True,
     ) as status:
-        st.write("🌐 Agent 1: Verifying company legitimacy via live web search...")
+        if saved_company and saved_company.strip():
+            st.write(
+                f"🌐 Company Check: Searching public snippets for '{saved_company.strip()}'..."
+            )
+        else:
+            st.write(
+                "⏭️ Company Check: Skipped (no company name supplied)."
+            )
         st.write(
-            "🔎 Agent 2: Running Hybrid RAG (BM25 + Cosine RRF) retrieval & matching..."
+            "🔎 Hybrid RAG Matcher: Retrieving resume chunks (BM25 + Dense/TF-IDF RRF) & generating structured match..."
         )
         st.write(
-            "🛡️ Agent 3: Grounding Critic verifying zero-hallucination resume edits..."
+            "🧪 Evidence Validator: Running deterministic grounding checks (critic runs only if review is required; cannot guarantee zero hallucinations)..."
         )
 
         agent_state = run_cached_agent_pipeline(
@@ -392,8 +399,20 @@ if st.session_state.reasoning is None and resume_text and saved_job_text:
         st.session_state.agent_state = agent_state
         st.session_state.reasoning = agent_state["reasoning"]
 
+        for trace_step in agent_state.get("agent_trace", []):
+            st.markdown(trace_step)
+
+        routing_list = agent_state.get("routing_decisions", [])
+        if routing_list:
+            st.caption("Executed route: " + " → ".join(routing_list))
+
         status.update(
-            label="✅ Multi-Agent Analysis Complete!",
+            label=(
+                "⚠️ Analysis Complete (with fallback/warnings)"
+                if agent_state.get("errors")
+                or agent_state.get("insufficient_evidence_warning")
+                else "✅ Conditional Multi-Agent Analysis Complete!"
+            ),
             state="complete",
             expanded=False,
         )
@@ -570,6 +589,16 @@ insufficient_warning = (
 if insufficient_warning:
     st.warning(f"⚠️ **Evidence Warning:** {insufficient_warning}")
 
+validation_warnings = [
+    w
+    for w in reasoning.get("validation_warnings", [])
+    if w and w != insufficient_warning
+]
+if validation_warnings and not insufficient_warning:
+    st.warning(
+        "⚠️ **Evidence Validation Notices:** " + "; ".join(validation_warnings[:3])
+    )
+
 
 # --------------------------------------------------
 # STRENGTHS
@@ -725,5 +754,6 @@ st.divider()
 
 st.caption(f"Reasoning engine: {reasoning.get('_model', 'Unknown')}")
 st.caption(
-    "JobShield provides grounded decision support based on retrieved resume evidence, live web verification, and the supplied job description."
+    "JobShield provides decision support based on retrieved resume chunks, optional public web snippets, and the supplied job description. "
+    "Deterministic evidence validation reduces unsupported claims but cannot guarantee zero hallucinations."
 )

@@ -1,3 +1,4 @@
+import json
 import os
 import unittest
 from unittest.mock import patch
@@ -402,6 +403,299 @@ class TestLangGraphPipeline(unittest.TestCase):
         self.assertEqual(state["web_verification_details"]["verification_status"], "error")
         self.assertIn("Could not verify", state["web_verification"])
         self.assertEqual(state["reasoning"]["match_score"], 80)
+
+    def test_regression_1_fabricated_number_in_recommendation(self):
+        matcher_out = ReasoningOutput(
+            match_score=74,
+            match_summary="Matches Flask and PostgreSQL.",
+            strengths=[
+                {
+                    "point": "Flask APIs",
+                    "evidence": "Built Flask REST APIs with PostgreSQL for university student course registration.",
+                    "chunk_id": "chunk_001",
+                }
+            ],
+            recommendations=[
+                {
+                    "recommendation": "Highlight Flask REST APIs serving 500000 active users.",
+                    "supporting_evidence": "Built Flask REST APIs serving 500000 active users.",
+                    "chunk_id": "chunk_001",
+                    "related_job_requirement": "REST APIs",
+                }
+            ],
+        )
+        # Critic leaves fabricated number unchanged -> MUST be rejected
+        bad_critic = {
+            "recommendations": [
+                {
+                    "recommendation": "Highlight Flask REST APIs serving 750000 active users.",
+                    "supporting_evidence": "Built Flask REST APIs serving 750000 active users.",
+                    "chunk_id": "chunk_001",
+                    "related_job_requirement": "REST APIs",
+                }
+            ]
+        }
+        graph = build_jobshield_graph(
+            "mock-key",
+            fast_llm=_FakeLLM(
+                "mock-fast",
+                structured_handler=lambda _p: bad_critic,
+                invoke_handler=lambda _p: _FakeResponse(json.dumps(bad_critic)),
+            ),
+            smart_llm=_FakeLLM("mock-smart", structured_handler=lambda _p: matcher_out),
+            retriever_config=RetrieverConfig(top_k=3, use_dense=False),
+        )
+        state = graph.invoke(
+            build_initial_state(
+                resume_text="EXPERIENCE\nBuilt Flask REST APIs with PostgreSQL for university student course registration.",
+                job_text="Backend Engineer with Flask and PostgreSQL.",
+            )
+        )
+        self.assertIn(
+            "critic:rejected_unresolved_or_lower_grounding",
+            state["routing_decisions"],
+        )
+        self.assertGreater(len(state["evidence_validation"]["unsupported_claims"]), 0)
+        self.assertNotEqual(state["reasoning"]["evidence_status"], "verified")
+
+    def test_regression_2_fabricated_number_in_match_summary(self):
+        matcher_out = ReasoningOutput(
+            match_score=80,
+            match_summary="Candidate led 14 engineering teams for 9 years using LangGraph and Python.",
+            strengths=[
+                {
+                    "point": "LangGraph",
+                    "evidence": "Built JobShield multi-agent copilot with LangGraph and Python.",
+                    "chunk_id": "chunk_001",
+                }
+            ],
+            recommendations=[],
+        )
+        # Critic also fails to remove summary numbers -> rejected, summary flagged
+        bad_critic = {
+            "match_summary": "Candidate led 14 engineering teams using LangGraph and Python."
+        }
+        graph = build_jobshield_graph(
+            "mock-key",
+            fast_llm=_FakeLLM(
+                "mock-fast",
+                structured_handler=lambda _p: bad_critic,
+                invoke_handler=lambda _p: _FakeResponse(json.dumps(bad_critic)),
+            ),
+            smart_llm=_FakeLLM("mock-smart", structured_handler=lambda _p: matcher_out),
+            retriever_config=RetrieverConfig(top_k=3, use_dense=False),
+        )
+        state = graph.invoke(
+            build_initial_state(
+                resume_text="EXPERIENCE\nBuilt JobShield multi-agent copilot with LangGraph and Python.",
+                job_text="Gen AI Engineer skilled in LangGraph and Python.",
+            )
+        )
+        self.assertIn("evidence_validation:needs_review->critic_refiner", state["routing_decisions"])
+        self.assertIn("critic:rejected_unresolved_or_lower_grounding", state["routing_decisions"])
+        self.assertTrue(
+            any("match_summary" in c for c in state["evidence_validation"]["unsupported_claims"])
+        )
+        self.assertTrue(bool(state["reasoning"]["validation_warnings"]))
+
+    def test_regression_3_fabricated_number_in_why_this_matches(self):
+        matcher_out = ReasoningOutput(
+            match_score=80,
+            match_summary="Strong match on LangGraph and Python.",
+            why_this_matches=["Delivered 99.9% uptime across 25 LangGraph pipelines."],
+            recommendations=[],
+        )
+        bad_critic = {
+            "why_this_matches": ["Delivered 99.9% uptime on LangGraph."]
+        }
+        graph = build_jobshield_graph(
+            "mock-key",
+            fast_llm=_FakeLLM(
+                "mock-fast",
+                structured_handler=lambda _p: bad_critic,
+                invoke_handler=lambda _p: _FakeResponse(json.dumps(bad_critic)),
+            ),
+            smart_llm=_FakeLLM("mock-smart", structured_handler=lambda _p: matcher_out),
+            retriever_config=RetrieverConfig(top_k=3, use_dense=False),
+        )
+        state = graph.invoke(
+            build_initial_state(
+                resume_text="EXPERIENCE\nBuilt JobShield multi-agent copilot with LangGraph and Python.",
+                job_text="Gen AI Engineer skilled in LangGraph and Python.",
+            )
+        )
+        self.assertIn("evidence_validation:needs_review->critic_refiner", state["routing_decisions"])
+        self.assertIn("critic:rejected_unresolved_or_lower_grounding", state["routing_decisions"])
+        self.assertTrue(
+            any("why_this_matches" in c for c in state["evidence_validation"]["unsupported_claims"])
+        )
+
+    def test_regression_4_critic_successfully_corrects_all_fields(self):
+        matcher_out = ReasoningOutput(
+            match_score=82,
+            match_summary="Led 10 teams building LangGraph and Python services.",
+            strengths=[
+                {
+                    "point": "LangGraph systems",
+                    "evidence": "Built JobShield multi-agent copilot with LangGraph and Python.",
+                    "chunk_id": "chunk_001",
+                }
+            ],
+            why_this_matches=["Achieved 98% latency reduction using LangGraph."],
+            recommendations=[
+                {
+                    "recommendation": "Quantify 98% latency reduction in JobShield LangGraph workflows.",
+                    "supporting_evidence": "Built JobShield achieving 98% latency reduction.",
+                    "chunk_id": "chunk_001",
+                    "related_job_requirement": "LangGraph workflows",
+                }
+            ],
+        )
+        good_critic = {
+            "match_summary": "Candidate built JobShield multi-agent copilot using LangGraph and Python.",
+            "why_this_matches": [
+                "Built JobShield multi-agent copilot with LangGraph and Python."
+            ],
+            "recommendations": [
+                {
+                    "recommendation": "Highlight building JobShield multi-agent copilot with LangGraph and Python.",
+                    "supporting_evidence": "Built JobShield multi-agent copilot with LangGraph and Python.",
+                    "chunk_id": "chunk_001",
+                    "related_job_requirement": "LangGraph workflows",
+                }
+            ],
+        }
+        graph = build_jobshield_graph(
+            "mock-key",
+            fast_llm=_FakeLLM(
+                "mock-fast",
+                structured_handler=lambda _p: good_critic,
+                invoke_handler=lambda _p: _FakeResponse(json.dumps(good_critic)),
+            ),
+            smart_llm=_FakeLLM("mock-smart", structured_handler=lambda _p: matcher_out),
+            retriever_config=RetrieverConfig(top_k=3, use_dense=False),
+        )
+        state = graph.invoke(
+            build_initial_state(
+                resume_text="EXPERIENCE\nBuilt JobShield multi-agent copilot with LangGraph and Python.",
+                job_text="Gen AI Engineer skilled in LangGraph and Python.",
+            )
+        )
+        self.assertIn("critic:executed", state["routing_decisions"])
+        self.assertEqual(state["evidence_validation"]["unsupported_claims"], [])
+        self.assertEqual(state["reasoning"]["evidence_status"], "verified")
+        self.assertNotIn("98%", state["reasoning"]["why_this_matches"][0])
+        self.assertNotIn("10", state["reasoning"]["match_summary"])
+
+    def test_regression_5_critic_fails_to_correct_rejected_and_warnings_retained(self):
+        matcher_out = ReasoningOutput(
+            match_score=74,
+            match_summary="Built Flask REST APIs.",
+            strengths=[
+                {
+                    "point": "Flask",
+                    "evidence": "Built Flask REST APIs with PostgreSQL for course registration.",
+                    "chunk_id": "chunk_001",
+                }
+            ],
+            recommendations=[
+                {
+                    "recommendation": "Highlight Flask APIs handling 500000 requests.",
+                    "supporting_evidence": "Built Flask REST APIs handling 500000 requests.",
+                    "chunk_id": "chunk_001",
+                    "related_job_requirement": "REST APIs",
+                }
+            ],
+        )
+        unresolved_critic = {
+            "recommendations": [
+                {
+                    "recommendation": "Highlight Flask APIs handling 500000 requests.",
+                    "supporting_evidence": "Built Flask REST APIs handling 500000 requests.",
+                    "chunk_id": "chunk_001",
+                    "related_job_requirement": "REST APIs",
+                }
+            ]
+        }
+        graph = build_jobshield_graph(
+            "mock-key",
+            fast_llm=_FakeLLM(
+                "mock-fast",
+                structured_handler=lambda _p: unresolved_critic,
+                invoke_handler=lambda _p: _FakeResponse(json.dumps(unresolved_critic)),
+            ),
+            smart_llm=_FakeLLM("mock-smart", structured_handler=lambda _p: matcher_out),
+            retriever_config=RetrieverConfig(top_k=3, use_dense=False),
+        )
+        state = graph.invoke(
+            build_initial_state(
+                resume_text="EXPERIENCE\nBuilt Flask REST APIs with PostgreSQL for course registration.",
+                job_text="Backend Engineer with Flask and PostgreSQL.",
+            )
+        )
+        self.assertIn("critic:rejected_unresolved_or_lower_grounding", state["routing_decisions"])
+        self.assertEqual(state["reasoning"]["evidence_status"], "partially_verified")
+        self.assertEqual(state["reasoning"]["recommendations"][0]["validation_status"], "unverified")
+        self.assertTrue(len(state["reasoning"]["validation_warnings"]) > 0)
+
+    def test_regression_6_critic_invalid_structured_output_fallback(self):
+        matcher_out = ReasoningOutput(
+            match_score=74,
+            match_summary="Matches Flask and PostgreSQL.",
+            recommendations=[
+                {
+                    "recommendation": "Highlight Flask REST APIs handling 999999 requests.",
+                    "supporting_evidence": "Built Flask REST APIs handling 999999 requests.",
+                    "chunk_id": "chunk_001",
+                    "related_job_requirement": "REST APIs",
+                }
+            ],
+        )
+        graph = build_jobshield_graph(
+            "mock-key",
+            fast_llm=_FakeLLM(
+                "mock-fast",
+                structured_handler=lambda _p: (_ for _ in ()).throw(ValueError("bad schema")),
+                invoke_handler=lambda _p: _FakeResponse("This is invalid non-JSON prose from critic."),
+            ),
+            smart_llm=_FakeLLM("mock-smart", structured_handler=lambda _p: matcher_out),
+            retriever_config=RetrieverConfig(top_k=3, use_dense=False),
+        )
+        state = graph.invoke(
+            build_initial_state(
+                resume_text="EXPERIENCE\nBuilt Flask REST APIs with PostgreSQL for course registration.",
+                job_text="Backend Engineer with Flask and PostgreSQL.",
+            )
+        )
+        self.assertIn("critic:failed_preserved_matcher", state["routing_decisions"])
+        self.assertEqual(state["reasoning"]["match_score"], 74)
+        self.assertTrue(any("critic_refiner" in e for e in state["errors"]))
+
+    def test_regression_7_no_evidence_available_skips_llm_and_critic(self):
+        called = {"llm": 0}
+
+        def should_not_call(_p):
+            called["llm"] += 1
+            return _FakeResponse("{}")
+
+        graph = build_jobshield_graph(
+            "mock-key",
+            fast_llm=_FakeLLM("mock-fast", structured_handler=should_not_call, invoke_handler=should_not_call),
+            smart_llm=_FakeLLM("mock-smart", structured_handler=should_not_call, invoke_handler=should_not_call),
+            retriever_config=RetrieverConfig(top_k=3, use_dense=False),
+        )
+        state = graph.invoke(
+            build_initial_state(
+                resume_text="   ",
+                job_text="Senior Python Engineer",
+            )
+        )
+        self.assertEqual(called["llm"], 0)
+        self.assertEqual(state["retrieved_chunks"], [])
+        self.assertFalse(state["evidence_validation"]["is_sufficient"])
+        self.assertTrue(bool(state["insufficient_evidence_warning"]))
+        self.assertEqual(state["reasoning"]["evidence_status"], "insufficient_evidence")
+        self.assertEqual(state["reasoning"]["match_score"], 0)
 
 
 if __name__ == "__main__":

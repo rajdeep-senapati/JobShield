@@ -256,6 +256,91 @@
       },
       "expect_sufficient_evidence": false,
       "expect_unsupported_claims": false
+    },
+    {
+      "id": "unsupported_summary_and_why_claims",
+      "category": "unsupported_summary_and_why_claims",
+      "company_name": "",
+      "jd": "Hiring Gen AI Engineer with Python and LangGraph workflow orchestration experience.",
+      "resume_text": "EXPERIENCE\nBuilt JobShield multi-agent career copilot using LangGraph and Python.\n\nSKILLS\nPython, LangGraph, Pydantic.",
+      "relevant_chunk_substrings": [
+        "Built JobShield multi-agent career copilot using LangGraph"
+      ],
+      "mock_matcher_output": {
+        "match_score": 82,
+        "match_summary": "Candidate led 14 engineering teams over 6 years using LangGraph and Python.",
+        "strengths": [
+          {
+            "point": "LangGraph orchestration",
+            "evidence": "Built JobShield multi-agent career copilot using LangGraph and Python.",
+            "chunk_id": "chunk_001",
+            "related_job_requirement": "LangGraph workflow orchestration"
+          }
+        ],
+        "gaps": [],
+        "why_this_matches": [
+          "Delivered 99.9% uptime across 20 production LangGraph deployments."
+        ],
+        "recommendations": [],
+        "things_to_consider": []
+      },
+      "mock_critic_output": {
+        "match_summary": "Candidate demonstrates Python and LangGraph experience from building JobShield.",
+        "why_this_matches": [
+          "Built JobShield multi-agent career copilot using LangGraph and Python."
+        ]
+      },
+      "expect_sufficient_evidence": true,
+      "expect_unsupported_claims": true,
+      "expect_critic_corrected": true
+    },
+    {
+      "id": "critic_unresolved_claim_fallback",
+      "category": "critic_unresolved_claim_fallback",
+      "company_name": "",
+      "jd": "Hiring Backend Python Engineer to build REST APIs and PostgreSQL schemas.",
+      "resume_text": "EXPERIENCE\nBuilt Flask REST APIs backed by PostgreSQL for student course registration.\n\nSKILLS\nPython, Flask, PostgreSQL.",
+      "relevant_chunk_substrings": [
+        "Built Flask REST APIs backed by PostgreSQL"
+      ],
+      "mock_matcher_output": {
+        "match_score": 72,
+        "match_summary": "Matches Python, Flask, and PostgreSQL.",
+        "strengths": [
+          {
+            "point": "Flask and PostgreSQL",
+            "evidence": "Built Flask REST APIs backed by PostgreSQL for student course registration.",
+            "chunk_id": "chunk_001",
+            "related_job_requirement": "REST APIs and PostgreSQL"
+          }
+        ],
+        "gaps": [],
+        "why_this_matches": [
+          "Built Flask REST APIs with PostgreSQL."
+        ],
+        "recommendations": [
+          {
+            "recommendation": "Highlight Flask APIs serving 500000 active users.",
+            "supporting_evidence": "Built Flask REST APIs serving 500000 active users.",
+            "chunk_id": "chunk_001",
+            "related_job_requirement": "REST APIs"
+          }
+        ],
+        "things_to_consider": []
+      },
+      "mock_critic_output": {
+        "recommendations": [
+          {
+            "recommendation": "Highlight Flask APIs handling 750000 monthly requests.",
+            "supporting_evidence": "Built Flask REST APIs handling 750000 monthly requests.",
+            "chunk_id": "chunk_001",
+            "related_job_requirement": "REST APIs"
+          }
+        ]
+      },
+      "expect_sufficient_evidence": true,
+      "expect_unsupported_claims": true,
+      "expect_critic_corrected": false
     }
   ]
 }

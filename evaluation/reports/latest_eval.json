@@ -1,158 +1,267 @@
 {
   "benchmark_suite": "JobShield 3.0 Evaluation Framework",
-  "generated_at_utc": "2026-11-29T16:26:07.637955+00:00",
+  "generated_at_utc": "2026-11-29T16:51:16.767987+00:00",
   "benchmark_dataset": "D:\\Projects\\JobShield\\evaluation\\dataset\\benchmark.json",
+  "configuration": {
+    "top_k": 2,
+    "dense_retrieval_enabled": true,
+    "dense_model": "sentence-transformers/all-MiniLM-L6-v2"
+  },
   "notes": {
     "retrieval": "Measured deterministically across benchmark cases with ground-truth relevant chunks.",
-    "grounding_and_system": "Measured deterministically via the conditional LangGraph workflow with mocked LLM/web responses (no paid API or LLM-as-a-judge service required)."
+    "grounding_and_system": "Measured deterministically via the conditional LangGraph workflow with mocked LLM/web responses (no paid API or LLM-as-a-judge service required). Does not represent live LLM quality.",
+    "latency": "Measured latencies are hardware- and runtime-dependent (including local CPU and model cache warm-up)."
   },
   "retrieval_metrics": {
     "bm25_only": {
-      "precision_at_2": 0.7,
-      "recall_at_2": 0.9,
-      "mrr": 1.0,
-      "avg_latency_ms": 0.305,
-      "cases_evaluated": 5,
+      "precision_at_2": 0.6429,
+      "recall_at_2": 0.9286,
+      "mrr": 0.9286,
+      "avg_latency_ms": 0.269,
+      "cases_evaluated": 7,
       "per_case": [
         {
           "id": "strong_skill_match",
           "precision_at_2": 1.0,
           "recall_at_2": 1.0,
           "mrr": 1.0,
-          "latency_ms": 0.527
+          "latency_ms": 0.55
         },
         {
           "id": "missing_mandatory_skill",
           "precision_at_2": 0.5,
           "recall_at_2": 0.5,
           "mrr": 1.0,
-          "latency_ms": 0.299
+          "latency_ms": 0.327
         },
         {
           "id": "partial_match",
           "precision_at_2": 1.0,
           "recall_at_2": 1.0,
           "mrr": 1.0,
-          "latency_ms": 0.238
+          "latency_ms": 0.237
         },
         {
           "id": "missing_experience",
           "precision_at_2": 0.5,
           "recall_at_2": 1.0,
           "mrr": 1.0,
-          "latency_ms": 0.263
+          "latency_ms": 0.26
         },
         {
           "id": "unsupported_numerical_claims",
           "precision_at_2": 0.5,
           "recall_at_2": 1.0,
           "mrr": 1.0,
-          "latency_ms": 0.195
+          "latency_ms": 0.193
+        },
+        {
+          "id": "unsupported_summary_and_why_claims",
+          "precision_at_2": 0.5,
+          "recall_at_2": 1.0,
+          "mrr": 1.0,
+          "latency_ms": 0.159
+        },
+        {
+          "id": "critic_unresolved_claim_fallback",
+          "precision_at_2": 0.5,
+          "recall_at_2": 1.0,
+          "mrr": 0.5,
+          "latency_ms": 0.159
         }
       ]
     },
     "tfidf_cosine_only": {
-      "precision_at_2": 0.7,
-      "recall_at_2": 0.9,
-      "mrr": 1.0,
-      "avg_latency_ms": 6.705,
-      "cases_evaluated": 5,
+      "precision_at_2": 0.6429,
+      "recall_at_2": 0.9286,
+      "mrr": 0.8571,
+      "avg_latency_ms": 6.8,
+      "cases_evaluated": 7,
       "per_case": [
         {
           "id": "strong_skill_match",
           "precision_at_2": 1.0,
           "recall_at_2": 1.0,
           "mrr": 1.0,
-          "latency_ms": 24.699
+          "latency_ms": 31.45
         },
         {
           "id": "missing_mandatory_skill",
           "precision_at_2": 0.5,
           "recall_at_2": 0.5,
           "mrr": 1.0,
-          "latency_ms": 2.421
+          "latency_ms": 3.862
         },
         {
           "id": "partial_match",
           "precision_at_2": 1.0,
           "recall_at_2": 1.0,
           "mrr": 1.0,
-          "latency_ms": 2.324
+          "latency_ms": 3.244
         },
         {
           "id": "missing_experience",
           "precision_at_2": 0.5,
           "recall_at_2": 1.0,
           "mrr": 1.0,
-          "latency_ms": 2.092
+          "latency_ms": 2.511
         },
         {
           "id": "unsupported_numerical_claims",
           "precision_at_2": 0.5,
           "recall_at_2": 1.0,
           "mrr": 1.0,
-          "latency_ms": 1.988
+          "latency_ms": 2.0
+        },
+        {
+          "id": "unsupported_summary_and_why_claims",
+          "precision_at_2": 0.5,
+          "recall_at_2": 1.0,
+          "mrr": 0.5,
+          "latency_ms": 2.149
+        },
+        {
+          "id": "critic_unresolved_claim_fallback",
+          "precision_at_2": 0.5,
+          "recall_at_2": 1.0,
+          "mrr": 0.5,
+          "latency_ms": 2.384
         }
       ]
     },
     "hybrid_bm25_tfidf_rrf": {
-      "precision_at_2": 0.8,
+      "precision_at_2": 0.7143,
       "recall_at_2": 1.0,
       "mrr": 1.0,
-      "avg_latency_ms": 2.665,
-      "cases_evaluated": 5,
+      "avg_latency_ms": 3.275,
+      "cases_evaluated": 7,
       "per_case": [
         {
           "id": "strong_skill_match",
           "precision_at_2": 1.0,
           "recall_at_2": 1.0,
           "mrr": 1.0,
-          "latency_ms": 2.69
+          "latency_ms": 2.814
         },
         {
           "id": "missing_mandatory_skill",
           "precision_at_2": 1.0,
           "recall_at_2": 1.0,
           "mrr": 1.0,
-          "latency_ms": 2.617
+          "latency_ms": 3.029
         },
         {
           "id": "partial_match",
           "precision_at_2": 1.0,
           "recall_at_2": 1.0,
           "mrr": 1.0,
-          "latency_ms": 2.828
+          "latency_ms": 2.85
         },
         {
           "id": "missing_experience",
           "precision_at_2": 0.5,
           "recall_at_2": 1.0,
           "mrr": 1.0,
-          "latency_ms": 2.746
+          "latency_ms": 2.604
         },
         {
           "id": "unsupported_numerical_claims",
           "precision_at_2": 0.5,
           "recall_at_2": 1.0,
           "mrr": 1.0,
-          "latency_ms": 2.446
+          "latency_ms": 2.313
+        },
+        {
+          "id": "unsupported_summary_and_why_claims",
+          "precision_at_2": 0.5,
+          "recall_at_2": 1.0,
+          "mrr": 1.0,
+          "latency_ms": 5.698
+        },
+        {
+          "id": "critic_unresolved_claim_fallback",
+          "precision_at_2": 0.5,
+          "recall_at_2": 1.0,
+          "mrr": 1.0,
+          "latency_ms": 3.614
+        }
+      ]
+    },
+    "hybrid_bm25_dense_rrf": {
+      "precision_at_2": 0.7143,
+      "recall_at_2": 1.0,
+      "mrr": 1.0,
+      "avg_latency_ms": 2264.181,
+      "cases_evaluated": 7,
+      "per_case": [
+        {
+          "id": "strong_skill_match",
+          "precision_at_2": 1.0,
+          "recall_at_2": 1.0,
+          "mrr": 1.0,
+          "latency_ms": 15667.93
+        },
+        {
+          "id": "missing_mandatory_skill",
+          "precision_at_2": 1.0,
+          "recall_at_2": 1.0,
+          "mrr": 1.0,
+          "latency_ms": 38.531
+        },
+        {
+          "id": "partial_match",
+          "precision_at_2": 1.0,
+          "recall_at_2": 1.0,
+          "mrr": 1.0,
+          "latency_ms": 34.813
+        },
+        {
+          "id": "missing_experience",
+          "precision_at_2": 0.5,
+          "recall_at_2": 1.0,
+          "mrr": 1.0,
+          "latency_ms": 33.399
+        },
+        {
+          "id": "unsupported_numerical_claims",
+          "precision_at_2": 0.5,
+          "recall_at_2": 1.0,
+          "mrr": 1.0,
+          "latency_ms": 29.84
+        },
+        {
+          "id": "unsupported_summary_and_why_claims",
+          "precision_at_2": 0.5,
+          "recall_at_2": 1.0,
+          "mrr": 1.0,
+          "latency_ms": 20.683
+        },
+        {
+          "id": "critic_unresolved_claim_fallback",
+          "precision_at_2": 0.5,
+          "recall_at_2": 1.0,
+          "mrr": 1.0,
+          "latency_ms": 24.071
         }
       ]
     }
   },
   "grounding_and_system_metrics": {
     "evaluation_mode": "deterministic_mocked_pipeline",
-    "cases_evaluated": 7,
+    "disclaimer": "LLM and web search responses are deterministic mocks; metrics evaluate retrieval, deterministic validation, conditional routing, and fallback logic, not live LLM quality.",
+    "cases_evaluated": 9,
     "generation_metrics": {
-      "avg_evidence_coverage": 0.7143,
-      "avg_unsupported_claim_rate": 0.0,
+      "unsupported_claim_detection_rate": 1.0,
+      "unsupported_claim_correction_rate": 0.6667,
+      "final_unresolved_unsupported_claim_rate": 0.0556,
+      "final_cases_with_unresolved_claims_rate": 0.1111,
+      "avg_evidence_coverage": 0.6667,
       "structured_output_validity_rate": 1.0,
-      "missing_evidence_handling_rate": 1.0,
-      "unsupported_claim_detection_rate": 1.0
+      "missing_evidence_handling_rate": 1.0
     },
     "system_metrics": {
-      "avg_execution_latency_ms": 6.8,
-      "avg_agent_execution_count": 2.43,
+      "avg_execution_latency_ms": 47.86,
+      "avg_agent_execution_count": 2.56,
       "token_usage": "unavailable (mocked LLM responses without provider usage metadata)",
       "failure_rate": 0.0
     },
@@ -164,15 +273,17 @@
         "is_sufficient_evidence": true,
         "expect_sufficient_evidence": true,
         "evidence_coverage": 1.0,
-        "unsupported_claims_count": 0,
+        "pre_critic_unsupported_claims_count": 0,
+        "final_unsupported_claims_count": 0,
         "critic_executed": false,
+        "critic_rejected": false,
         "insufficient_evidence_warning_present": false,
         "routing_decisions": [
           "company_verification:executed",
           "evidence_validation:passed->skip_critic"
         ],
         "agent_execution_count": 3,
-        "latency_ms": 14.91,
+        "latency_ms": 65.31,
         "token_usage": "unavailable",
         "failed": false
       },
@@ -183,15 +294,17 @@
         "is_sufficient_evidence": true,
         "expect_sufficient_evidence": true,
         "evidence_coverage": 1.0,
-        "unsupported_claims_count": 0,
+        "pre_critic_unsupported_claims_count": 0,
+        "final_unsupported_claims_count": 0,
         "critic_executed": false,
+        "critic_rejected": false,
         "insufficient_evidence_warning_present": false,
         "routing_decisions": [
           "company_verification:skipped",
           "evidence_validation:passed->skip_critic"
         ],
         "agent_execution_count": 2,
-        "latency_ms": 5.68,
+        "latency_ms": 95.48,
         "token_usage": "unavailable",
         "failed": false
       },
@@ -202,15 +315,17 @@
         "is_sufficient_evidence": true,
         "expect_sufficient_evidence": true,
         "evidence_coverage": 1.0,
-        "unsupported_claims_count": 0,
+        "pre_critic_unsupported_claims_count": 0,
+        "final_unsupported_claims_count": 0,
         "critic_executed": false,
+        "critic_rejected": false,
         "insufficient_evidence_warning_present": false,
         "routing_decisions": [
           "company_verification:executed",
           "evidence_validation:passed->skip_critic"
         ],
         "agent_execution_count": 3,
-        "latency_ms": 5.61,
+        "latency_ms": 66.59,
         "token_usage": "unavailable",
         "failed": false
       },
@@ -221,15 +336,17 @@
         "is_sufficient_evidence": false,
         "expect_sufficient_evidence": false,
         "evidence_coverage": 0.0,
-        "unsupported_claims_count": 0,
+        "pre_critic_unsupported_claims_count": 0,
+        "final_unsupported_claims_count": 0,
         "critic_executed": false,
+        "critic_rejected": false,
         "insufficient_evidence_warning_present": true,
         "routing_decisions": [
           "company_verification:skipped",
           "evidence_validation:insufficient_evidence->skip_critic"
         ],
         "agent_execution_count": 2,
-        "latency_ms": 5.07,
+        "latency_ms": 42.46,
         "token_usage": "unavailable",
         "failed": false
       },
@@ -240,15 +357,17 @@
         "is_sufficient_evidence": true,
         "expect_sufficient_evidence": true,
         "evidence_coverage": 1.0,
-        "unsupported_claims_count": 0,
+        "pre_critic_unsupported_claims_count": 0,
+        "final_unsupported_claims_count": 0,
         "critic_executed": false,
+        "critic_rejected": false,
         "insufficient_evidence_warning_present": false,
         "routing_decisions": [
           "company_verification:skipped",
           "evidence_validation:passed->skip_critic"
         ],
         "agent_execution_count": 2,
-        "latency_ms": 5.42,
+        "latency_ms": 32.98,
         "token_usage": "unavailable",
         "failed": false
       },
@@ -259,8 +378,10 @@
         "is_sufficient_evidence": true,
         "expect_sufficient_evidence": true,
         "evidence_coverage": 1.0,
-        "unsupported_claims_count": 0,
+        "pre_critic_unsupported_claims_count": 2,
+        "final_unsupported_claims_count": 0,
         "critic_executed": true,
+        "critic_rejected": false,
         "insufficient_evidence_warning_present": false,
         "routing_decisions": [
           "company_verification:skipped",
@@ -268,7 +389,7 @@
           "critic:executed"
         ],
         "agent_execution_count": 3,
-        "latency_ms": 5.73,
+        "latency_ms": 33.35,
         "token_usage": "unavailable",
         "failed": false
       },
@@ -279,15 +400,61 @@
         "is_sufficient_evidence": false,
         "expect_sufficient_evidence": false,
         "evidence_coverage": 0.0,
-        "unsupported_claims_count": 0,
+        "pre_critic_unsupported_claims_count": 0,
+        "final_unsupported_claims_count": 0,
         "critic_executed": false,
+        "critic_rejected": false,
         "insufficient_evidence_warning_present": true,
         "routing_decisions": [
           "company_verification:skipped",
           "evidence_validation:insufficient_evidence->skip_critic"
         ],
         "agent_execution_count": 2,
-        "latency_ms": 5.15,
+        "latency_ms": 29.95,
+        "token_usage": "unavailable",
+        "failed": false
+      },
+      {
+        "id": "unsupported_summary_and_why_claims",
+        "category": "unsupported_summary_and_why_claims",
+        "structured_output_valid": true,
+        "is_sufficient_evidence": true,
+        "expect_sufficient_evidence": true,
+        "evidence_coverage": 1.0,
+        "pre_critic_unsupported_claims_count": 2,
+        "final_unsupported_claims_count": 0,
+        "critic_executed": true,
+        "critic_rejected": false,
+        "insufficient_evidence_warning_present": false,
+        "routing_decisions": [
+          "company_verification:skipped",
+          "evidence_validation:needs_review->critic_refiner",
+          "critic:executed"
+        ],
+        "agent_execution_count": 3,
+        "latency_ms": 32.42,
+        "token_usage": "unavailable",
+        "failed": false
+      },
+      {
+        "id": "critic_unresolved_claim_fallback",
+        "category": "critic_unresolved_claim_fallback",
+        "structured_output_valid": true,
+        "is_sufficient_evidence": true,
+        "expect_sufficient_evidence": true,
+        "evidence_coverage": 0.0,
+        "pre_critic_unsupported_claims_count": 2,
+        "final_unsupported_claims_count": 2,
+        "critic_executed": false,
+        "critic_rejected": true,
+        "insufficient_evidence_warning_present": false,
+        "routing_decisions": [
+          "company_verification:skipped",
+          "evidence_validation:needs_review->critic_refiner",
+          "critic:rejected_unresolved_or_lower_grounding"
+        ],
+        "agent_execution_count": 3,
+        "latency_ms": 32.2,
         "token_usage": "unavailable",
         "failed": false
       }

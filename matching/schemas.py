@@ -196,6 +196,7 @@ class ReasoningOutput(BaseModel):
         "unverified",
     ] = Field(default="unverified")
     insufficient_evidence_warning: str = Field(default="")
+    validation_warnings: List[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def sync_recommendations_and_improvements(self) -> "ReasoningOutput":

@@ -90,45 +90,54 @@ flowchart TD
 
 ## 🧪 Evaluation Methodology & Measured Benchmark (`evaluation/`)
 
-The evaluation suite (`evaluation/dataset/benchmark.json`) includes 7 documented scenarios covering strong skill matches, missing mandatory skills, partial matches, irrelevant resume content, missing experience, unsupported numerical claims, and insufficient retrieval evidence.
+The evaluation suite ([evaluation/dataset/benchmark.json](file:///d:/Projects/JobShield/evaluation/dataset/benchmark.json)) contains **9 documented scenarios** covering strong skill matches, missing mandatory skills, partial matches, irrelevant resume content, missing experience, unsupported numerical claims in recommendations, unsupported numerical claims in `match_summary` and `why_this_matches`, critic rejection when claims remain unresolved, and insufficient retrieval evidence.
 
 Run the deterministic evaluation suite locally (no paid API or LLM-as-a-judge required):
 
 ```bash
+# Lexical fallback benchmark only:
 python -m evaluation.run_evaluation
+
+# Both lexical fallback and SentenceTransformer dense retrieval:
+python -m evaluation.run_evaluation --include-dense
 ```
 
-This writes a machine-readable JSON report to `evaluation/reports/latest_eval.json`.
+This writes a machine-readable JSON report to [evaluation/reports/latest_eval.json](file:///d:/Projects/JobShield/evaluation/reports/latest_eval.json).
 
-### Actual Measured Results (`evaluation/reports/latest_eval.json`, `k=2`, dense disabled / lexical RRF)
+### Actual Measured Results (`evaluation/reports/latest_eval.json`, `top_k=2`, `dense_retrieval_enabled=true`)
 
-**Retrieval Benchmark (5 cases with ground-truth relevant chunks):**
+**Retrieval Benchmark (7 cases with ground-truth relevant chunks):**
 
 | Strategy | Precision@2 | Recall@2 | MRR | Avg Latency (ms) |
 |---|---:|---:|---:|---:|
-| `bm25_only` | 0.7000 | 0.9000 | 1.0000 | 0.300 |
-| `tfidf_cosine_only` | 0.7000 | 0.9000 | 1.0000 | 8.080 |
-| `hybrid_bm25_tfidf_rrf` (+ lightweight rerank) | **0.8000** | **1.0000** | **1.0000** | 2.823 |
+| `bm25_only` | 0.6429 | 0.9286 | 0.9286 | 0.269 |
+| `tfidf_cosine_only` | 0.6429 | 0.9286 | 0.8571 | 6.800 |
+| `hybrid_bm25_tfidf_rrf` (fallback + lightweight rerank) | 0.7143 | 1.0000 | 1.0000 | 3.275 |
+| `hybrid_bm25_dense_rrf` (`all-MiniLM-L6-v2` + lightweight rerank) | 0.7143 | 1.0000 | 1.0000 | 2264.181 |
 
-**Deterministic Grounding & System Benchmark (7 cases, mocked LLM/web responses):**
+**Deterministic Grounding & System Benchmark (9 cases; mocked LLM & web responses):**
 
+- `unsupported_claim_detection_rate`: `1.0` (3/3 unsupported-claim cases flagged pre-critic by `evidence_validator`)
+- `unsupported_claim_correction_rate`: `0.6667` (2/3 resolved cleanly by the critic; the 3rd intentionally simulates an unresolved critic output that is rejected and falls back to the matcher with validation warnings retained)
+- `final_unresolved_unsupported_claim_rate`: `0.0556` (`final_cases_with_unresolved_claims_rate`: `0.1111`, i.e., 1/9 cases)
+- `avg_evidence_coverage`: `0.6667`
 - `structured_output_validity_rate`: `1.0`
-- `missing_evidence_handling_rate`: `1.0` (both `irrelevant_resume_content` and `insufficient_retrieval_evidence` produced `insufficient_evidence_warning` and skipped `critic_refiner`)
-- `unsupported_claim_detection_rate`: `1.0` (`unsupported_numerical_claims` triggered `critic_refiner`, which removed fabricated metrics)
-- `avg_evidence_coverage`: `0.7143` (1.0 across the 5 sufficient-evidence cases; 0.0 on the 2 insufficient-evidence cases)
-- `avg_unsupported_claim_rate` (post-pipeline): `0.0`
-- `avg_execution_latency_ms`: `8.58` ms
-- `avg_agent_execution_count`: `2.43`
+- `missing_evidence_handling_rate`: `1.0` (both `irrelevant_resume_content` and `insufficient_retrieval_evidence` emitted `insufficient_evidence_warning` and skipped `critic_refiner`)
+- `avg_execution_latency_ms`: `47.86` ms (with dense retrieval warmed)
+- `avg_agent_execution_count`: `2.56`
 - `token_usage`: `unavailable (mocked LLM responses without provider usage metadata)`
 - `failure_rate`: `0.0`
 
-*(To also benchmark local `sentence-transformers/all-MiniLM-L6-v2` embeddings when the model is cached or online, run `python -m evaluation.run_evaluation --include-dense`.)*
+**Benchmark Scope & Limitations:**
+- **Mocked LLM & Web Responses:** The grounding/system evaluation uses deterministic mocked LLM and DuckDuckGo responses to test retrieval, validation, conditional routing, critic rejection, and fallback handling; it does **not** measure live Groq model quality.
+- **Small Synthetic Corpus:** The 9-case benchmark is a compact regression set designed around key failure modes rather than a large real-world hiring dataset.
+- **Hardware/Runtime Latency:** Measured latencies depend on local CPU and model cache state—`hybrid_bm25_dense_rrf` averaged `2264.181 ms` due to `15667.93 ms` cold-start model load on the first query (`20.683–38.531 ms` once warmed).
 
 ---
 
 ## ✅ Running Tests
 
-All unit and integration tests mock external Groq and DuckDuckGo dependencies and run offline:
+All unit, regression, and integration tests mock external Groq and DuckDuckGo dependencies and run offline:
 
 ```bash
 python -m unittest discover -s tests -v
@@ -136,9 +145,9 @@ python -m unittest discover -s tests -v
 
 Test modules in `tests/`:
 - `tests/test_retriever.py` — section chunking, dense retrieval, RRF, lazy model caching, and lexical fallback on embedding failure.
-- `tests/test_schemas_and_evidence.py` — Pydantic schema validation/backward compatibility, insufficient evidence detection, and unsupported numeric claim checks.
-- `tests/test_observability_and_existing.py` — PII/key redaction, honest token tracking, free-tier telemetry, resume cleaner, safety filter, mocked risk analysis, and evaluation runner.
-- `tests/test_langgraph_pipeline.py` — deterministic routing, company verification skipping, insufficient-evidence critic skipping, critic failure fallback, retry/fallback on invalid model output, missing API key error, and full-graph integration.
+- `tests/test_schemas_and_evidence.py` — Pydantic schema validation/backward compatibility, insufficient evidence detection, and unsupported numeric claim checks across recommendations, `match_summary`, and `why_this_matches`.
+- `tests/test_observability_and_existing.py` — PII/key redaction, honest token tracking, free-tier telemetry, resume parsing (`DOCX`/validation), resume cleaner, safety filter, mocked risk analysis, and evaluation runner.
+- `tests/test_langgraph_pipeline.py` — deterministic routing, company verification skipping, insufficient-evidence critic skipping, critic failure fallback, 7 regression scenarios for critic grounding/rejection/no-evidence handling, retry/fallback on invalid model output, missing API key error, and full-graph integration.
 
 ---
 

@@ -372,6 +372,14 @@ def validate_evidence(
         cleaned_why.append(item)
     model_obj.why_this_matches = cleaned_why
 
+    if _contains_safety_leak(model_obj.match_summary):
+        unsupported_claims.append(
+            "Safety term leaked into match_summary."
+        )
+        model_obj.match_summary = (
+            "Candidate evaluation based strictly on legitimate job qualifications."
+        )
+
     summary_nums = [
         n
         for n in _extract_numeric_claims(model_obj.match_summary)
@@ -400,6 +408,7 @@ def validate_evidence(
         ).strip()
         model_obj.evidence_status = "insufficient_evidence"
         model_obj.insufficient_evidence_warning = insufficient_warning
+        model_obj.validation_warnings = list(warnings)
         # Do not expose speculative recommendations when evidence is insufficient
         if not validated_recs:
             model_obj.resume_improvements = []
@@ -411,13 +420,29 @@ def validate_evidence(
     else:
         model_obj.recommendations = validated_recs
         model_obj.resume_improvements = [r.recommendation for r in validated_recs]
+        has_any_verified = any(
+            r.validation_status == "verified" for r in validated_recs
+        ) or any(s.validation_status == "verified" for s in validated_strengths)
         if unsupported_claims:
-            model_obj.evidence_status = "partially_verified"
+            model_obj.evidence_status = (
+                "partially_verified" if has_any_verified else "unverified"
+            )
+            warnings.extend(unsupported_claims)
         elif validated_recs or validated_strengths:
-            model_obj.evidence_status = "verified"
+            if any(
+                r.validation_status in {"unverified", "partially_verified"}
+                for r in validated_recs
+            ) or any(
+                s.validation_status in {"unverified", "partially_verified"}
+                for s in validated_strengths
+            ):
+                model_obj.evidence_status = "partially_verified"
+            else:
+                model_obj.evidence_status = "verified"
         else:
             model_obj.evidence_status = "unverified"
         model_obj.insufficient_evidence_warning = ""
+        model_obj.validation_warnings = list(warnings)
 
     model_obj.strengths = validated_strengths
 
@@ -426,12 +451,15 @@ def validate_evidence(
 
     needs_review = bool(
         is_sufficient
-        and total_recs > 0
         and (
-            unsupported_claims
+            bool(unsupported_claims)
             or any(
                 r.validation_status in {"unverified", "partially_verified"}
                 for r in validated_recs
+            )
+            or any(
+                s.validation_status in {"unverified", "partially_verified"}
+                for s in validated_strengths
             )
         )
     )
