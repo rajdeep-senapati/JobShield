@@ -10,6 +10,20 @@ from resume.parser import extract_resume_text
 from resume.cleaner import clean_resume_text
 from analysis.analyzer import analyze_risk
 from agent_pipeline import build_initial_state, build_jobshield_graph
+from ui.theme import inject_neo_brutalism_theme
+from ui.components import (
+    render_bullet_card,
+    render_capability_cards,
+    render_empty_state,
+    render_gap_card,
+    render_hero,
+    render_notice_card,
+    render_recommendation_card,
+    render_score_panel,
+    render_section_header,
+    render_strength_card,
+    render_telemetry_cards,
+)
 
 
 class _IgnoreThirdPartyWatcherNoise(logging.Filter):
@@ -41,19 +55,25 @@ if not api_key:
     except Exception:
         api_key = None
 
-if not api_key:
-    st.error(
-        "GROQ_API_KEY is missing. Configure it in your environment or app secrets."
-    )
-    st.stop()
-
-client = Groq(api_key=api_key)
-
 st.set_page_config(
     page_title="JobShield",
     page_icon="🛡️",
     layout="wide",
 )
+
+inject_neo_brutalism_theme()
+
+if not api_key:
+    render_hero()
+    render_notice_card(
+        "Missing GROQ_API_KEY",
+        "GROQ_API_KEY is missing. Configure it in your .env file or Streamlit app secrets to enable analysis.",
+        accent="pink",
+        badge="config required",
+    )
+    st.stop()
+
+client = Groq(api_key=api_key)
 
 
 # --------------------------------------------------
@@ -80,80 +100,6 @@ def run_cached_agent_pipeline(
 
 
 # --------------------------------------------------
-# CUSTOM UI
-# --------------------------------------------------
-
-st.markdown(
-    """
-    <style>
-        .block-container {
-            padding-top: 2rem;
-            padding-bottom: 3rem;
-            max-width: 1200px;
-        }
-
-        .hero {
-            padding: 1.5rem 0 1rem 0;
-        }
-
-        .hero-title {
-            font-size: 2.6rem;
-            font-weight: 700;
-            margin-bottom: 0.2rem;
-        }
-
-        .hero-subtitle {
-            font-size: 1.15rem;
-            opacity: 0.75;
-            margin-bottom: 0.5rem;
-        }
-
-        .flow {
-            font-size: 0.95rem;
-            font-weight: 600;
-            opacity: 0.8;
-        }
-
-        .section-title {
-            font-size: 1.45rem;
-            font-weight: 700;
-            margin-top: 1rem;
-            margin-bottom: 0.8rem;
-        }
-
-        .score-label {
-            font-size: 0.85rem;
-            font-weight: 600;
-            opacity: 0.7;
-            text-transform: uppercase;
-            letter-spacing: 0.05em;
-        }
-
-        .score-value {
-            font-size: 2.4rem;
-            font-weight: 700;
-            margin-top: -0.2rem;
-        }
-
-        .evidence {
-            font-size: 0.9rem;
-            opacity: 0.75;
-            margin-top: -0.2rem;
-        }
-
-        .empty-state {
-            padding: 0.8rem 1rem;
-            border-radius: 0.5rem;
-            background: rgba(128, 128, 128, 0.08);
-            opacity: 0.75;
-        }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
-
-
-# --------------------------------------------------
 # SESSION STATE
 # --------------------------------------------------
 
@@ -175,23 +121,13 @@ for key, value in defaults.items():
 
 
 # --------------------------------------------------
-# HEADER
+# HEADER & LANDING OVERVIEW
 # --------------------------------------------------
 
-st.markdown(
-    """
-    <div class="hero">
-        <div class="hero-title">🛡️ JobShield</div>
-        <div class="hero-subtitle">
-            Agentic Job Verification & Hybrid-RAG Career Copilot
-        </div>
-        <div class="flow">
-            Conditional Web Verify → Hybrid RAG (BM25 + Dense RRF) → Match → Evidence Validator → Conditional Critic
-        </div>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
+render_hero()
+
+if not st.session_state.analysis_started:
+    render_capability_cards()
 
 st.divider()
 
@@ -200,25 +136,25 @@ st.divider()
 # INPUTS
 # --------------------------------------------------
 
-st.subheader("📄 Resume & Job")
+render_section_header("📄 Resume & Job Input", "Step 1", "yellow")
 
 col_in1, col_in2 = st.columns([2, 1])
 
 with col_in1:
     uploaded_resume = st.file_uploader(
-        "Upload your resume",
+        "Upload your resume (PDF or DOCX)",
         type=["pdf", "docx"],
     )
 
 with col_in2:
     company_name = st.text_input(
-        "🏢 Company Name (for live web check)",
+        "🏢 Company Name (optional web check)",
         placeholder="e.g., Stripe, Acme Corp...",
     )
 
 job_text = st.text_area(
     "💼 Paste Job Description",
-    height=260,
+    height=240,
     placeholder="Paste the complete job description here...",
 )
 
@@ -251,11 +187,21 @@ if st.button(
 
     # Validate inputs
     if not uploaded_resume:
-        st.warning("Please upload your resume first.")
+        render_notice_card(
+            "Resume Required",
+            "Upload a PDF or DOCX resume before starting analysis.",
+            accent="pink",
+            badge="missing input",
+        )
         st.stop()
 
     if not job_text.strip():
-        st.warning("Please paste a job description first.")
+        render_notice_card(
+            "Job Description Required",
+            "Paste the target job description before starting analysis.",
+            accent="pink",
+            badge="missing input",
+        )
         st.stop()
 
     st.session_state.job_text = job_text
@@ -268,7 +214,7 @@ if st.button(
         "🔄 Preparing analysis...",
         expanded=True,
     ) as status:
-        st.write("📄 Processing resume...")
+        st.write("📄 Extracting and cleaning resume text...")
 
         suffix = os.path.splitext(uploaded_resume.name)[1]
 
@@ -288,7 +234,7 @@ if st.button(
                 os.remove(resume_path)
 
         if risk_enabled:
-            st.write("🛡️ Running heuristic job safety scan...")
+            st.write("🛡️ Running heuristic & LLM job safety scan...")
             risk_result = analyze_risk(
                 job_text,
                 client,
@@ -342,15 +288,20 @@ if (
     and not st.session_state.risk_confirmed
 ):
     st.divider()
-    st.header("🛡️ Job Safety Check")
+    render_section_header("🛡️ Job Safety Confirmation Gate", "Action Required", "pink")
 
     risk_score = risk_result["risk_score"]
-    st.error(f"⚠️ High Risk Signal Score: {risk_score}/100")
+    render_score_panel(
+        label="Risk Signal Score",
+        score=risk_score,
+        caption="High-risk recruitment signals were detected. Review every item below before continuing to resume matching.",
+        accent="pink",
+        badge_text="HIGH RISK GATE",
+        badge_tone="pink",
+    )
 
     for explanation in risk_result.get("explanations", []):
-        st.warning(explanation)
-
-    st.warning("Review these signals before continuing.")
+        render_notice_card("Detected Risk Signal", explanation, accent="pink", badge="warning")
 
     if st.button(
         "Continue to Job Matching",
@@ -435,25 +386,10 @@ if reasoning is None:
 # --------------------------------------------------
 
 st.divider()
+render_section_header("📊 Pipeline Telemetry", "Live Trace", "purple")
+render_telemetry_cards(telemetry)
 
-t_col1, t_col2, t_col3, t_col4 = st.columns(4)
-tokens_val = telemetry.get("tokens")
-token_status = telemetry.get("token_usage_status", "unavailable")
-tokens_display = (
-    f"{tokens_val:,}"
-    if isinstance(tokens_val, int)
-    else "Unavailable"
-)
-t_col1.metric(
-    "Provider Tokens",
-    tokens_display,
-    help=f"Token reporting status: {token_status}. Only provider-reported counts are displayed.",
-)
-t_col2.metric("Hybrid RAG Context Saved", f"{telemetry.get('token_savings_pct', 0)}%")
-t_col3.metric("Retrieval Mode", telemetry.get("retrieval_mode", "hybrid"))
-t_col4.metric("Usage Tier", telemetry.get("cost_display", "Free Tier ($0.00)"))
-
-with st.expander("⚙️ View LangGraph Agent Execution Trace & Retrieved RAG Chunks"):
+with st.expander("⚙️ View LangGraph Agent Execution Trace, Web Check & Retrieved RAG Chunks"):
     req_id = telemetry.get("request_id") or agent_state.get("request_id", "")
     st.caption(
         f"Request ID: `{req_id}` · Total Latency: `{telemetry.get('total_duration_ms', 0)} ms` · "
@@ -471,9 +407,14 @@ with st.expander("⚙️ View LangGraph Agent Execution Trace & Retrieved RAG Ch
         )
 
     if agent_state.get("web_verification"):
-        st.markdown("**Live Web Verification Summary:**")
-        st.info(agent_state["web_verification"])
         web_details = agent_state.get("web_verification_details") or {}
+        web_status = web_details.get("verification_status", "skipped")
+        render_notice_card(
+            "Company Web Verification Summary",
+            agent_state["web_verification"],
+            accent="purple" if web_status == "sources_found" else "yellow",
+            badge=web_status,
+        )
         web_sources = web_details.get("sources") or []
         if web_sources:
             st.markdown("**Retrieved Web Sources:**")
@@ -488,9 +429,7 @@ with st.expander("⚙️ View LangGraph Agent Execution Trace & Retrieved RAG Ch
     chunk_records = agent_state.get("retrieved_chunk_records", [])
     chunks = agent_state.get("retrieved_chunks", [])
     if chunk_records:
-        st.markdown(
-            f"**Top {len(chunk_records)} Resume Chunks Retrieved:**"
-        )
+        st.markdown(f"**Top {len(chunk_records)} Resume Chunks Retrieved:**")
         for rec in chunk_records:
             cid = rec.get("chunk_id", "chunk")
             sec = rec.get("section", "General")
@@ -498,10 +437,8 @@ with st.expander("⚙️ View LangGraph Agent Execution Trace & Retrieved RAG Ch
             st.caption(f"`{cid}` · Section: {sec} · Method: {method}")
             st.code(rec.get("text", ""), language="text")
     elif chunks:
-        st.markdown(
-            f"**Top {len(chunks)} Resume Chunks Retrieved:**"
-        )
-        for idx, chunk in enumerate(chunks, 1):
+        st.markdown(f"**Top {len(chunks)} Resume Chunks Retrieved:**")
+        for chunk in chunks:
             st.code(chunk, language="text")
 
 
@@ -510,76 +447,77 @@ with st.expander("⚙️ View LangGraph Agent Execution Trace & Retrieved RAG Ch
 # --------------------------------------------------
 
 st.divider()
-
-st.markdown(
-    '<div class="section-title">🛡️ Job Risk Analysis</div>',
-    unsafe_allow_html=True,
-)
+render_section_header("🛡️ Job Risk Analysis", "Safety Signals", "pink")
 
 if st.session_state.risk_analysis_enabled:
-    risk_score = risk_result.get("risk_score", 0)
-    col1, col2 = st.columns([1, 3])
+    risk_score = int(risk_result.get("risk_score", 0))
+    risk_level = str(risk_result.get("risk_level", "low")).upper()
+    if risk_score >= 70:
+        r_accent, r_tone = "pink", "pink"
+    elif risk_score >= 30:
+        r_accent, r_tone = "yellow", "yellow"
+    else:
+        r_accent, r_tone = "green", "green"
 
-    with col1:
-        st.markdown(
-            '<div class="score-label">Risk Score</div>',
-            unsafe_allow_html=True,
-        )
-        st.markdown(
-            f'<div class="score-value">{risk_score}/100</div>',
-            unsafe_allow_html=True,
-        )
-
-    with col2:
-        st.progress(risk_score / 100)
-        st.caption("Risk signal score based on heuristic indicators & live web check.")
+    render_score_panel(
+        label="Risk Signal Score",
+        score=risk_score,
+        caption="Signal-detection indicator based on heuristic and LLM screening—not a scam probability.",
+        accent=r_accent,
+        badge_text=f"{risk_level} RISK",
+        badge_tone=r_tone,
+    )
 
     explanations = risk_result.get("explanations", [])
-
     if explanations:
         for explanation in explanations:
-            st.warning(f"• {explanation}")
+            render_notice_card("Detected Signal", explanation, accent=r_accent, badge=risk_level.lower())
     else:
-        st.success("✓ No significant risk signals were detected.")
+        render_notice_card(
+            "No Significant Risk Signals",
+            "No obvious upfront-payment, OTP, or sensitive-ID red flags were detected in this posting.",
+            accent="green",
+            badge="low",
+        )
 else:
-    st.info("Risk analysis was disabled for this analysis.")
+    render_notice_card(
+        "Risk Analysis Skipped",
+        "Risk & web verification toggle was disabled for this run.",
+        accent="yellow",
+        badge="skipped",
+    )
 
 
 # --------------------------------------------------
-# JOB MATCH
+# JOB MATCH & EVIDENCE GROUNDING
 # --------------------------------------------------
 
 st.divider()
+evidence_status = str(reasoning.get("evidence_status", "unverified"))
+if evidence_status == "verified":
+    m_accent, m_tone = "green", "green"
+elif evidence_status == "partially_verified":
+    m_accent, m_tone = "yellow", "yellow"
+else:
+    m_accent, m_tone = "pink", "pink"
 
-st.markdown(
-    '<div class="section-title">🎯 Job Match</div>',
-    unsafe_allow_html=True,
+render_section_header("🎯 Job Match & Evidence Grounding", evidence_status, m_tone)
+
+match_score = int(reasoning.get("match_score", 0))
+render_score_panel(
+    label="ATS & Role Fit Score",
+    score=match_score,
+    caption="Computed strictly from legitimate job requirements and retrieved resume chunks.",
+    accent=m_accent,
+    badge_text=evidence_status.replace("_", " ").upper(),
+    badge_tone=m_tone,
 )
 
-match_score = reasoning.get("match_score", 0)
-col1, col2 = st.columns([1, 3])
-
-with col1:
-    st.markdown(
-        '<div class="score-label">Match Score</div>',
-        unsafe_allow_html=True,
-    )
-    st.markdown(
-        f'<div class="score-value">{match_score}/100</div>',
-        unsafe_allow_html=True,
-    )
-
-with col2:
-    st.progress(match_score / 100)
-    st.caption(
-        "Based only on legitimate job requirements and retrieved resume evidence."
-    )
-
-st.info(
-    reasoning.get(
-        "match_summary",
-        "No match summary was generated.",
-    )
+render_notice_card(
+    "Executive Match Summary",
+    reasoning.get("match_summary", "No match summary was generated."),
+    accent=m_accent,
+    badge=evidence_status,
 )
 
 insufficient_warning = (
@@ -587,7 +525,12 @@ insufficient_warning = (
     or reasoning.get("insufficient_evidence_warning")
 )
 if insufficient_warning:
-    st.warning(f"⚠️ **Evidence Warning:** {insufficient_warning}")
+    render_notice_card(
+        "Insufficient Evidence Warning",
+        insufficient_warning,
+        accent="pink",
+        badge="insufficient_evidence",
+    )
 
 validation_warnings = [
     w
@@ -595,155 +538,61 @@ validation_warnings = [
     if w and w != insufficient_warning
 ]
 if validation_warnings and not insufficient_warning:
-    st.warning(
-        "⚠️ **Evidence Validation Notices:** " + "; ".join(validation_warnings[:3])
+    render_notice_card(
+        "Suspicious or Unverified Claim Notices",
+        "; ".join(validation_warnings[:4]),
+        accent="pink",
+        badge="needs review",
     )
 
 
 # --------------------------------------------------
-# STRENGTHS
+# DETAILED REPORT SECTIONS
 # --------------------------------------------------
 
-with st.expander(
-    "💪 Strengths",
-    expanded=True,
-):
+with st.expander("💪 Strengths", expanded=True):
     strengths = reasoning.get("strengths", [])
-
     if strengths:
         for item in strengths:
-            st.markdown(f"**✓ {item['point']}**")
-            ev_text = item.get("supporting_evidence") or item.get("evidence", "")
-            meta_parts = []
-            if item.get("chunk_id"):
-                meta_parts.append(f"Source: `{item['chunk_id']}`")
-            if item.get("validation_status"):
-                meta_parts.append(f"Status: `{item['validation_status']}`")
-            if item.get("evidence_confidence"):
-                meta_parts.append(f"Confidence: `{item['evidence_confidence']}`")
-            if meta_parts:
-                st.caption(" · ".join(meta_parts))
-            st.markdown(
-                f'<div class="evidence">{ev_text}</div>',
-                unsafe_allow_html=True,
-            )
-            st.divider()
+            render_strength_card(item)
     else:
-        st.markdown(
-            '<div class="empty-state">'
-            "No direct strengths were identified for this role."
-            "</div>",
-            unsafe_allow_html=True,
-        )
+        render_empty_state("No direct strengths were identified for this role.")
 
-
-# --------------------------------------------------
-# GAPS
-# --------------------------------------------------
-
-with st.expander(
-    "⚠️ Gaps",
-    expanded=True,
-):
+with st.expander("⚠️ Gaps", expanded=True):
     gaps = reasoning.get("gaps", [])
-
     if gaps:
         for item in gaps:
-            st.markdown(f"**⚠ {item['point']}**")
-            st.markdown(
-                f'<div class="evidence">'
-                f'Job requirement: {item["job_requirement"]}'
-                f"</div>",
-                unsafe_allow_html=True,
-            )
-            st.divider()
+            render_gap_card(item)
     else:
-        st.markdown(
-            '<div class="empty-state">'
-            "No significant legitimate gaps were identified."
-            "</div>",
-            unsafe_allow_html=True,
-        )
-
-
-# --------------------------------------------------
-# WHY THIS MATCHES
-# --------------------------------------------------
+        render_empty_state("No significant legitimate gaps were identified.")
 
 with st.expander("🔎 Why This Matches"):
     matches = reasoning.get("why_this_matches", [])
-
     if matches:
         for item in matches:
-            st.markdown(f"• {item}")
+            render_bullet_card(str(item), accent="purple")
     else:
-        st.markdown(
-            '<div class="empty-state">'
-            "No direct requirement-to-resume connections were identified."
-            "</div>",
-            unsafe_allow_html=True,
-        )
-
-
-# --------------------------------------------------
-# RESUME IMPROVEMENTS
-# --------------------------------------------------
+        render_empty_state("No direct requirement-to-resume connections were identified.")
 
 with st.expander("📄 Grounded Resume Improvements", expanded=True):
     recommendations = reasoning.get("recommendations", [])
     improvements = reasoning.get("resume_improvements", [])
-
     if recommendations:
         for rec in recommendations:
-            if isinstance(rec, dict):
-                st.markdown(f"• **{rec.get('recommendation', '')}**")
-                details = []
-                if rec.get("chunk_id"):
-                    details.append(f"Chunk: `{rec['chunk_id']}`")
-                if rec.get("validation_status"):
-                    details.append(f"Status: `{rec['validation_status']}`")
-                if rec.get("evidence_confidence"):
-                    details.append(f"Confidence: `{rec['evidence_confidence']}`")
-                if rec.get("related_job_requirement"):
-                    details.append(f"Requirement: {rec['related_job_requirement']}")
-                if details:
-                    st.caption(" · ".join(details))
-                if rec.get("supporting_evidence"):
-                    st.markdown(
-                        f'<div class="evidence">Evidence: {rec["supporting_evidence"]}</div>',
-                        unsafe_allow_html=True,
-                    )
-            else:
-                st.markdown(f"• {rec}")
+            render_recommendation_card(rec)
     elif improvements:
         for item in improvements:
-            st.markdown(f"• {item}")
+            render_bullet_card(str(item), accent="purple")
     else:
-        st.markdown(
-            '<div class="empty-state">'
-            "No role-specific resume improvements were identified."
-            "</div>",
-            unsafe_allow_html=True,
-        )
-
-
-# --------------------------------------------------
-# THINGS TO CONSIDER
-# --------------------------------------------------
+        render_empty_state("No role-specific resume improvements were identified.")
 
 with st.expander("💡 Things to Consider"):
     considerations = reasoning.get("things_to_consider", [])
-
     if considerations:
         for item in considerations:
-            st.markdown(f"• {item}")
+            render_bullet_card(str(item), accent="yellow")
     else:
-        st.markdown(
-            '<div class="empty-state">'
-            "No additional considerations were identified."
-            "</div>",
-            unsafe_allow_html=True,
-        )
+        render_empty_state("No additional considerations were identified.")
 
 
 # --------------------------------------------------

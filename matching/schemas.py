@@ -1,4 +1,4 @@
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Union
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
@@ -11,15 +11,46 @@ ValidationStatus = Literal[
 ]
 
 
+def _stringify_evidence(val: Any) -> str:
+    if isinstance(val, str):
+        return val
+    if isinstance(val, list):
+        parts = []
+        for item in val:
+            if isinstance(item, dict):
+                q = (
+                    item.get("quote")
+                    or item.get("supporting_evidence")
+                    or item.get("text")
+                    or item.get("evidence")
+                    or str(item)
+                )
+                parts.append(str(q))
+            else:
+                parts.append(str(item))
+        return " | ".join(parts)
+    if isinstance(val, dict):
+        return str(
+            val.get("quote")
+            or val.get("supporting_evidence")
+            or val.get("text")
+            or val.get("evidence")
+            or val
+        )
+    return str(val if val is not None else "")
+
+
 class StrengthItem(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    point: str = Field(description="Clear strength matching the role")
-    evidence: str = Field(
+    point: str = Field(default="", description="Clear strength matching the role")
+    strength: str = Field(default="", description="Alternative strength label")
+    description: str = Field(default="", description="Alternative description")
+    evidence: Union[str, List[Any], Dict[str, Any]] = Field(
         default="",
         description="Exact quote or concrete proof from the retrieved resume chunks",
     )
-    supporting_evidence: str = Field(
+    supporting_evidence: Union[str, List[Any], Dict[str, Any]] = Field(
         default="",
         description="Traceable supporting text from the retrieved resume chunk",
     )
@@ -40,6 +71,30 @@ class StrengthItem(BaseModel):
         description="Job requirement addressed by this strength",
     )
 
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_strength_fields(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            p = (
+                data.get("point")
+                or data.get("strength")
+                or data.get("description")
+                or ""
+            )
+            data["point"] = str(p)
+            ev = data.get("supporting_evidence") or data.get("evidence") or ""
+            ev_str = _stringify_evidence(ev)
+            data["supporting_evidence"] = ev_str
+            data["evidence"] = ev_str
+            if (
+                not data.get("chunk_id")
+                and isinstance(ev, list)
+                and len(ev) > 0
+                and isinstance(ev[0], dict)
+            ):
+                data["chunk_id"] = ev[0].get("chunk_id", "")
+        return data
+
     @model_validator(mode="after")
     def sync_evidence_fields(self) -> "StrengthItem":
         if not self.supporting_evidence and self.evidence:
@@ -52,7 +107,9 @@ class StrengthItem(BaseModel):
 class GapItem(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    point: str = Field(description="Missing skill or experience gap")
+    point: str = Field(default="", description="Missing skill or experience gap")
+    gap: str = Field(default="", description="Alternative gap label")
+    description: str = Field(default="", description="Alternative description")
     job_requirement: str = Field(
         default="",
         description="Specific requirement from the job description",
@@ -65,7 +122,7 @@ class GapItem(BaseModel):
         default="",
         description="Closest checked chunk ID if partially referenced, else empty",
     )
-    supporting_evidence: str = Field(
+    supporting_evidence: Union[str, List[Any], Dict[str, Any]] = Field(
         default="No supporting evidence found in retrieved resume chunks.",
         description="Observed context or explicit statement that evidence was not found",
     )
@@ -77,6 +134,23 @@ class GapItem(BaseModel):
         "insufficient_evidence",
         "not_found_in_resume",
     ] = Field(default="not_found_in_resume")
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_gap_fields(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            p = data.get("point") or data.get("gap") or data.get("description") or ""
+            data["point"] = str(p)
+            req = (
+                data.get("related_job_requirement")
+                or data.get("job_requirement")
+                or ""
+            )
+            data["related_job_requirement"] = str(req)
+            data["job_requirement"] = str(req)
+            ev = data.get("supporting_evidence") or ""
+            data["supporting_evidence"] = _stringify_evidence(ev)
+        return data
 
     @model_validator(mode="after")
     def sync_requirement_fields(self) -> "GapItem":
@@ -91,9 +165,11 @@ class RecommendationItem(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     recommendation: str = Field(
-        description="Actionable resume improvement grounded in retrieved resume evidence"
+        default="",
+        description="Actionable resume improvement grounded in retrieved resume evidence",
     )
-    supporting_evidence: str = Field(
+    description: str = Field(default="", description="Alternative description")
+    supporting_evidence: Union[str, List[Any], Dict[str, Any]] = Field(
         default="",
         description="Exact or closely matched evidence from the retrieved resume chunk",
     )
@@ -107,6 +183,20 @@ class RecommendationItem(BaseModel):
         default="",
         description="Job requirement this recommendation addresses",
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_rec_fields(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            rec = (
+                data.get("recommendation")
+                or data.get("description")
+                or ""
+            )
+            data["recommendation"] = str(rec)
+            ev = data.get("supporting_evidence") or ""
+            data["supporting_evidence"] = _stringify_evidence(ev)
+        return data
 
 
 class WebSource(BaseModel):
@@ -178,10 +268,14 @@ class ReasoningOutput(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     match_score: int = Field(
-        ge=0, le=100, description="ATS & role fit score from 0 to 100"
+        default=0,
+        ge=0,
+        le=100,
+        description="ATS & role fit score from 0 to 100",
     )
     match_summary: str = Field(
-        description="2-3 sentence executive summary of candidate fit"
+        default="",
+        description="2-3 sentence executive summary of candidate fit",
     )
     strengths: List[StrengthItem] = Field(default_factory=list)
     gaps: List[GapItem] = Field(default_factory=list)
@@ -197,6 +291,22 @@ class ReasoningOutput(BaseModel):
     ] = Field(default="unverified")
     insufficient_evidence_warning: str = Field(default="")
     validation_warnings: List[str] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def validate_score_range(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "match_score" in data:
+            try:
+                score = int(data["match_score"])
+                if score < 0 or score > 100:
+                    raise ValueError(
+                        f"match_score {score} is outside allowed range 0..100."
+                    )
+            except (TypeError, ValueError) as exc:
+                if "outside allowed range" in str(exc):
+                    raise
+                raise ValueError("match_score must be an integer between 0 and 100.") from exc
+        return data
 
     @model_validator(mode="after")
     def sync_recommendations_and_improvements(self) -> "ReasoningOutput":

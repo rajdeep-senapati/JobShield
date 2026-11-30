@@ -1,0 +1,628 @@
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@700&display=swap');
+
+:root {
+    color-scheme: light only !important;
+    --nb-yellow: #FFD426;
+    --nb-paper: #FAF8F3;
+    --nb-white: #FFFFFF;
+    --nb-ink: #0F0F0F;
+    --nb-muted: #4A4A44;
+    --nb-pink: #FF5C8D;
+    --nb-green: #22C55E;
+    --nb-purple: #7C5CFF;
+    --nb-amber: #F59E0B;
+    --nb-border: 2.5px solid #0F0F0F;
+    --nb-border-thick: 3px solid #0F0F0F;
+    --nb-shadow-sm: 3px 3px 0px #0F0F0F;
+    --nb-shadow-md: 5px 5px 0px #0F0F0F;
+    --nb-shadow-lg: 8px 8px 0px #0F0F0F;
+    --nb-font-display: 'Space Grotesk', 'Segoe UI', sans-serif;
+    --nb-font-body: 'Plus Jakarta Sans', 'Segoe UI', sans-serif;
+    --nb-font-mono: 'JetBrains Mono', monospace;
+}
+
+/* Force light scheme across all containers */
+html, body, [data-testid="stApp"], [data-testid="stAppViewContainer"], .stApp {
+    color-scheme: light only !important;
+    background-color: #FFD426 !important;
+    background-image:
+        radial-gradient(circle at 4% 26%, #FF5C8D 0%, #FF5C8D 115px, transparent 116px),
+        linear-gradient(155deg, transparent 74%, #7C5CFF 74.2%) !important;
+    background-attachment: fixed !important;
+    color: #0F0F0F !important;
+    font-family: 'Plus Jakarta Sans', 'Segoe UI', sans-serif !important;
+}
+
+[data-testid="stMain"], section.main {
+    background-color: transparent !important;
+    background: transparent !important;
+}
+
+[data-testid="stHeader"] {
+    background: transparent !important;
+}
+
+[data-testid="stToolbar"] {
+    right: 1rem !important;
+}
+
+/* Warm off-white framed app shell */
+[data-testid="stMainBlockContainer"],
+.block-container {
+    background-color: #FAF8F3 !important;
+    border: 3px solid #0F0F0F !important;
+    border-radius: 22px !important;
+    box-shadow: 8px 8px 0px #0F0F0F !important;
+    max-width: 1120px !important;
+    margin: 1.5rem auto 2.5rem auto !important;
+    padding: 2rem 2.25rem 2.75rem 2.25rem !important;
+    color: #0F0F0F !important;
+}
+
+/* Scoped typography — never override Material icon spans */
+.stMarkdown p,
+.stMarkdown li,
+[data-testid="stWidgetLabel"] p,
+[data-testid="stCaptionContainer"],
+.nb-card-body,
+.nb-card-meta,
+.nb-hero-subtitle {
+    color: #0F0F0F !important;
+    font-family: 'Plus Jakarta Sans', 'Segoe UI', sans-serif !important;
+}
+
+[data-testid="stCaptionContainer"],
+[data-testid="stCaptionContainer"] p {
+    color: #4A4A44 !important;
+}
+
+/* PROTECT Material icon font from being overridden */
+[data-testid="stIconMaterial"],
+[data-testid="stIconMaterial"] *,
+.material-symbols-rounded,
+.material-icons,
+[data-testid="stExpanderToggleIcon"],
+[data-testid="stExpander"] summary [data-testid="stIconMaterial"],
+[data-testid="stExpander"] summary svg {
+    font-family: 'Material Symbols Rounded', 'Material Icons' !important;
+    font-style: normal !important;
+    font-weight: normal !important;
+    letter-spacing: normal !important;
+    line-height: 1 !important;
+    text-transform: none !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    white-space: nowrap !important;
+    word-wrap: normal !important;
+    direction: ltr !important;
+    -webkit-font-smoothing: antialiased !important;
+    color: #0F0F0F !important;
+}
+
+.block-container h1,
+.block-container h2,
+.block-container h3,
+.nb-display {
+    font-family: 'Space Grotesk', 'Segoe UI', sans-serif !important;
+    color: #0F0F0F !important;
+    letter-spacing: -0.025em !important;
+}
+
+.block-container .stMarkdown h1,
+.block-container .stMarkdown h2,
+.block-container .stMarkdown h3 {
+    font-family: 'Space Grotesk', 'Segoe UI', sans-serif !important;
+    color: #0F0F0F !important;
+}
+
+/* Top bar */
+.nb-topbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-bottom: 1.25rem;
+}
+
+.nb-brand-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    background: #FFFFFF !important;
+    color: #0F0F0F !important;
+    border: 2.5px solid #0F0F0F !important;
+    border-radius: 12px;
+    padding: 0.42rem 0.85rem;
+    box-shadow: 3px 3px 0px #0F0F0F;
+    font-family: 'Space Grotesk', 'Segoe UI', sans-serif !important;
+    font-weight: 700;
+    font-size: 0.95rem;
+}
+
+.nb-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.2rem 0.6rem;
+    border: 2px solid #0F0F0F !important;
+    border-radius: 999px;
+    font-size: 0.74rem;
+    font-weight: 700;
+    line-height: 1.2;
+    font-family: 'JetBrains Mono', monospace !important;
+}
+
+.nb-badge-yellow { background: #FFD426 !important; color: #0F0F0F !important; }
+.nb-badge-pink { background: #FF5C8D !important; color: #FFFFFF !important; }
+.nb-badge-green { background: #22C55E !important; color: #0F0F0F !important; }
+.nb-badge-purple { background: #7C5CFF !important; color: #FFFFFF !important; }
+.nb-badge-white { background: #FFFFFF !important; color: #0F0F0F !important; }
+
+.nb-topbar-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+/* Hero */
+.nb-hero {
+    padding: 0.5rem 0 1.25rem 0;
+}
+
+.nb-hero-title {
+    font-family: 'Space Grotesk', 'Segoe UI', sans-serif !important;
+    font-size: clamp(2.1rem, 4.2vw, 3.15rem);
+    font-weight: 700;
+    line-height: 1.05;
+    letter-spacing: -0.03em;
+    margin: 0 0 0.7rem 0;
+    color: #0F0F0F !important;
+}
+
+.nb-hero-subtitle {
+    font-size: 1.05rem;
+    line-height: 1.5;
+    color: #4A4A44 !important;
+    max-width: 68ch;
+    margin-bottom: 1rem;
+}
+
+.nb-pipeline-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    align-items: center;
+}
+
+.nb-step-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    background: #FFFFFF !important;
+    color: #0F0F0F !important;
+    border: 2px solid #0F0F0F !important;
+    border-radius: 10px;
+    padding: 0.3rem 0.65rem;
+    box-shadow: 2px 2px 0px #0F0F0F;
+    font-family: 'Plus Jakarta Sans', 'Segoe UI', sans-serif !important;
+    font-size: 0.8rem;
+    font-weight: 600;
+}
+
+.nb-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    border: 1.5px solid #0F0F0F;
+    display: inline-block;
+}
+
+/* Section Headers */
+.nb-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin: 1.25rem 0 0.85rem 0;
+}
+
+.nb-section-title {
+    font-family: 'Space Grotesk', 'Segoe UI', sans-serif !important;
+    font-size: 1.45rem;
+    font-weight: 700;
+    margin: 0;
+    color: #0F0F0F !important;
+}
+
+/* Responsive 4-up card grid */
+.nb-grid-4 {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 1rem;
+    margin: 0.35rem 0 0.75rem 0;
+}
+
+@media (max-width: 960px) {
+    .nb-grid-4 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 560px) {
+    .nb-grid-4 {
+        grid-template-columns: 1fr;
+    }
+}
+
+/* Folder-tabbed Neo-Brutalist Card (reference motif) */
+.nb-folder-wrap {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    margin-top: 0.65rem;
+    margin-bottom: 0.5rem;
+    height: 100%;
+}
+
+.nb-folder-tab {
+    display: inline-block;
+    align-self: flex-start;
+    height: 18px;
+    min-width: 82px;
+    padding: 0 0.65rem;
+    border: 2.5px solid #0F0F0F !important;
+    border-bottom: 2.5px solid transparent !important;
+    border-radius: 10px 10px 0 0;
+    margin-left: 16px;
+    margin-bottom: -2.5px;
+    position: relative;
+    z-index: 3;
+}
+
+.nb-folder-card {
+    flex: 1;
+    background: #FFFFFF !important;
+    color: #0F0F0F !important;
+    border: 2.5px solid #0F0F0F !important;
+    border-radius: 14px;
+    box-shadow: 5px 5px 0px #0F0F0F;
+    padding: 1.15rem 1.25rem;
+    position: relative;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+}
+
+.nb-card-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.85rem;
+}
+
+.nb-icon-box {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    border: 2.5px solid #0F0F0F !important;
+    border-radius: 11px;
+    box-shadow: 2px 2px 0px #0F0F0F;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.25rem;
+    font-weight: 700;
+}
+
+.nb-card-meta {
+    font-size: 0.8rem;
+    color: #4A4A44 !important;
+    font-weight: 600;
+    margin-bottom: 0.15rem;
+}
+
+.nb-card-title {
+    font-family: 'Space Grotesk', 'Segoe UI', sans-serif !important;
+    font-size: 1.05rem;
+    font-weight: 700;
+    line-height: 1.25;
+    margin-bottom: 0.25rem;
+    color: #0F0F0F !important;
+}
+
+.nb-card-value {
+    font-family: 'Space Grotesk', 'Segoe UI', sans-serif !important;
+    font-size: 1.45rem;
+    font-weight: 700;
+    line-height: 1.15;
+    color: #0F0F0F !important;
+}
+
+.nb-card-body {
+    font-size: 0.92rem;
+    line-height: 1.5;
+    color: #0F0F0F !important;
+    max-width: 78ch;
+}
+
+/* Plain Neo-Brutalist list / evidence card */
+.nb-item-card {
+    background: #FFFFFF !important;
+    color: #0F0F0F !important;
+    border: 2.5px solid #0F0F0F !important;
+    border-radius: 13px;
+    box-shadow: 3px 3px 0px #0F0F0F;
+    padding: 0.95rem 1.15rem;
+    margin-bottom: 0.75rem;
+}
+
+.nb-evidence-quote {
+    margin-top: 0.55rem;
+    padding: 0.55rem 0.75rem;
+    background: #FAF8F3 !important;
+    color: #0F0F0F !important;
+    border-left: 4px solid #0F0F0F;
+    border-radius: 6px;
+    font-size: 0.88rem;
+    line-height: 1.45;
+}
+
+.nb-pill-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-top: 0.45rem;
+}
+
+.nb-mono-pill {
+    font-family: 'JetBrains Mono', monospace !important;
+    font-size: 0.74rem;
+    font-weight: 700;
+    padding: 0.15rem 0.48rem;
+    background: #FAF8F3 !important;
+    color: #0F0F0F !important;
+    border: 1.8px solid #0F0F0F !important;
+    border-radius: 7px;
+}
+
+/* Score panel & bar */
+.nb-score-bar-track {
+    width: 100%;
+    height: 20px;
+    background: #F0EDE6 !important;
+    border: 2.5px solid #0F0F0F !important;
+    border-radius: 999px;
+    overflow: hidden;
+    margin: 0.55rem 0;
+}
+
+.nb-score-bar-fill {
+    height: 100%;
+    border-right: 2px solid #0F0F0F;
+    transition: width 400ms ease;
+}
+
+/* Empty state */
+.nb-empty-state {
+    background: #FFFFFF !important;
+    color: #4A4A44 !important;
+    border: 2.5px dashed #0F0F0F !important;
+    border-radius: 12px;
+    padding: 1rem 1.25rem;
+    font-size: 0.92rem;
+    font-weight: 600;
+}
+
+/* Streamlit native widgets restyled to Neo-Brutalism */
+[data-testid="stWidgetLabel"] p {
+    font-family: 'Space Grotesk', 'Segoe UI', sans-serif !important;
+    font-weight: 700 !important;
+    font-size: 0.96rem !important;
+    color: #0F0F0F !important;
+}
+
+[data-testid="stFileUploader"] section,
+[data-testid="stFileUploaderDropzone"] {
+    background-color: #FFFFFF !important;
+    color: #0F0F0F !important;
+    border: 2.5px dashed #0F0F0F !important;
+    border-radius: 14px !important;
+    box-shadow: 4px 4px 0px #0F0F0F !important;
+    padding: 1.15rem !important;
+}
+
+[data-testid="stFileUploader"] section button {
+    background-color: #FFD426 !important;
+    color: #0F0F0F !important;
+    border: 2px solid #0F0F0F !important;
+    border-radius: 10px !important;
+    box-shadow: 2px 2px 0px #0F0F0F !important;
+    font-weight: 700 !important;
+}
+
+[data-testid="stFileUploaderDropzoneInstructions"] small,
+[data-testid="stFileUploaderDropzoneInstructions"] span,
+[data-testid="stFileUploaderFileName"],
+[data-testid="stFileUploaderFile"] small {
+    color: #0F0F0F !important;
+}
+
+[data-testid="stTextInput"] > div > div,
+[data-testid="stTextArea"] > div > div {
+    background-color: #FFFFFF !important;
+    border: 2.5px solid #0F0F0F !important;
+    border-radius: 12px !important;
+    box-shadow: 4px 4px 0px #0F0F0F !important;
+}
+
+[data-testid="stTextInput"] input,
+[data-testid="stTextArea"] textarea {
+    background-color: #FFFFFF !important;
+    color: #0F0F0F !important;
+    font-family: 'Plus Jakarta Sans', 'Segoe UI', sans-serif !important;
+    font-size: 0.95rem !important;
+}
+
+[data-testid="stTextInput"] input::placeholder,
+[data-testid="stTextArea"] textarea::placeholder {
+    color: #6B6B63 !important;
+}
+
+[data-testid="stTextInput"] > div > div:focus-within,
+[data-testid="stTextArea"] > div > div:focus-within {
+    box-shadow: 4px 4px 0px #7C5CFF !important;
+}
+
+[data-testid="stCode"] pre {
+    background-color: #FAF8F3 !important;
+    border: 2px solid #0F0F0F !important;
+    border-radius: 10px !important;
+    color: #0F0F0F !important;
+}
+
+/* Primary CTA Button (Yellow, thick border, hard shadow, press interaction) */
+.stButton > button[kind="primary"],
+.stButton > button[data-testid="stBaseButton-primary"] {
+    background-color: #FFD426 !important;
+    color: #0F0F0F !important;
+    border: 3px solid #0F0F0F !important;
+    border-radius: 14px !important;
+    box-shadow: 5px 5px 0px #0F0F0F !important;
+    font-family: 'Space Grotesk', 'Segoe UI', sans-serif !important;
+    font-weight: 700 !important;
+    font-size: 1.05rem !important;
+    padding: 0.65rem 1.25rem !important;
+    transition: transform 110ms ease, box-shadow 110ms ease !important;
+}
+
+.stButton > button[kind="primary"]:hover,
+.stButton > button[data-testid="stBaseButton-primary"]:hover {
+    background-color: #FFE055 !important;
+    transform: translate(-1px, -1px) !important;
+    box-shadow: 6px 6px 0px #0F0F0F !important;
+}
+
+.stButton > button[kind="primary"]:active,
+.stButton > button[data-testid="stBaseButton-primary"]:active {
+    transform: translate(3px, 3px) !important;
+    box-shadow: 2px 2px 0px #0F0F0F !important;
+}
+
+.stButton > button:focus-visible {
+    outline: 3px solid #7C5CFF !important;
+    outline-offset: 2px !important;
+}
+
+/* Expanders styled cleanly for Neo-Brutalism */
+[data-testid="stExpander"] {
+    background-color: #FFFFFF !important;
+    color: #0F0F0F !important;
+    border: 2.5px solid #0F0F0F !important;
+    border-radius: 14px !important;
+    box-shadow: 4px 4px 0px #0F0F0F !important;
+    overflow: hidden !important;
+    margin-bottom: 0.85rem !important;
+}
+
+[data-testid="stExpander"] summary {
+    background-color: #FAF8F3 !important;
+    color: #0F0F0F !important;
+    font-family: 'Space Grotesk', 'Segoe UI', sans-serif !important;
+    font-weight: 700 !important;
+    font-size: 1.02rem !important;
+    padding: 0.85rem 1.15rem !important;
+    border-bottom: 2.5px solid transparent !important;
+    cursor: pointer !important;
+}
+
+[data-testid="stExpander"][open] summary,
+details[open] > summary {
+    border-bottom: 2.5px solid #0F0F0F !important;
+}
+
+/* Expander text label styling */
+[data-testid="stExpander"] summary [data-testid="stMarkdownContainer"] p {
+    color: #0F0F0F !important;
+    font-family: 'Space Grotesk', 'Segoe UI', sans-serif !important;
+    font-weight: 700 !important;
+    margin: 0 !important;
+}
+
+[data-testid="stExpanderDetails"] {
+    background-color: #FFFFFF !important;
+    color: #0F0F0F !important;
+    padding: 1rem 1.15rem !important;
+}
+
+/* Status widget */
+[data-testid="stStatusWidget"] {
+    background-color: #FFFFFF !important;
+    color: #0F0F0F !important;
+    border: 2.5px solid #0F0F0F !important;
+    border-radius: 14px !important;
+    box-shadow: 4px 4px 0px #0F0F0F !important;
+    overflow: hidden !important;
+    margin-bottom: 0.85rem !important;
+}
+
+[data-testid="stStatusWidget"] summary {
+    background-color: #FAF8F3 !important;
+    color: #0F0F0F !important;
+    font-family: 'Space Grotesk', 'Segoe UI', sans-serif !important;
+    font-weight: 700 !important;
+    padding: 0.85rem 1.15rem !important;
+}
+
+[data-testid="stAlert"] {
+    background-color: #FFFFFF !important;
+    border: 2.5px solid #0F0F0F !important;
+    border-radius: 13px !important;
+    box-shadow: 3px 3px 0px #0F0F0F !important;
+    color: #0F0F0F !important;
+}
+
+[data-testid="stDivider"] hr,
+.block-container hr {
+    border: none !important;
+    border-top: 2.5px solid #0F0F0F !important;
+    opacity: 1 !important;
+    margin: 1.5rem 0 !important;
+}
+
+/* Toggle / checkbox */
+[data-testid="stCheckbox"] label span,
+.stToggle label span {
+    color: #0F0F0F !important;
+    font-weight: 600 !important;
+}
+
+/* Status widget internal text */
+[data-testid="stStatusWidget"] [data-testid="stMarkdownContainer"] p,
+[data-testid="stStatusWidget"] [data-testid="stCaptionContainer"] p {
+    color: #0F0F0F !important;
+}
+
+/* Spinner / loading */
+.stSpinner > div > span {
+    color: #0F0F0F !important;
+}
+
+/* Mobile responsiveness */
+@media (max-width: 768px) {
+    [data-testid="stMainBlockContainer"],
+    .block-container {
+        margin: 0.65rem 0.45rem 1.5rem 0.45rem !important;
+        padding: 1.15rem 1rem 1.75rem 1rem !important;
+        border-radius: 16px !important;
+        box-shadow: 5px 5px 0px #0F0F0F !important;
+    }
+
+    .nb-hero-title {
+        font-size: 2rem !important;
+    }
+
+    .nb-folder-card {
+        padding: 0.85rem 0.9rem !important;
+    }
+}

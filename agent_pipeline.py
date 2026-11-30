@@ -6,7 +6,7 @@ import requests
 from ddgs import DDGS
 from langchain_groq import ChatGroq
 from langgraph.graph import END, START, StateGraph
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from analysis.analyzer import _filter_reasoning
 from matching.evidence import validate_evidence
@@ -207,6 +207,7 @@ def hybrid_retrieve_chunks(
 
 
 class _CriticOutput(BaseModel):
+    model_config = ConfigDict(extra="ignore")
     match_summary: Optional[str] = None
     strengths: Optional[List[StrengthItem]] = None
     why_this_matches: Optional[List[str]] = None
@@ -236,6 +237,7 @@ def _invoke_structured_with_usage(
     """
     Invokes with_structured_output, requesting raw AIMessage when supported so
     real provider token usage can be extracted without fabrication.
+    Falls back gracefully to json_mode invocation when Groq tool validation fails.
     """
     try:
         runnable = llm_client.with_structured_output(schema_cls, include_raw=True)
@@ -250,6 +252,19 @@ def _invoke_structured_with_usage(
         runnable = llm_client.with_structured_output(schema_cls)
         out = runnable.invoke(prompt)
         return out, extract_provider_token_usage(out)
+    except Exception as exc:
+        try:
+            if hasattr(llm_client, "bind"):
+                json_llm = llm_client.bind(response_format={"type": "json_object"})
+                res = json_llm.invoke(prompt)
+            else:
+                res = llm_client.invoke(prompt)
+            usage = extract_provider_token_usage(res)
+            raw_text = getattr(res, "content", res)
+            parsed = _extract_json_dict(str(raw_text))
+            return schema_cls.model_validate(parsed), usage
+        except Exception:
+            raise exc
 
 
 # --------------------------------------------------
@@ -556,10 +571,17 @@ def build_jobshield_graph(
 
         prompt = (
             "You are an expert ATS & Technical Hiring Evaluator. Evaluate the candidate STRICTLY using "
-            "the retrieved resume chunks below—do NOT invent skills, tools, experience, or metrics.\n"
-            "For every strength and recommendation, cite the exact source chunk_id (e.g., chunk_001), "
-            "quote or closely match supporting_evidence from that chunk, specify related_job_requirement, "
-            "and set evidence_confidence/validation_status honestly.\n\n"
+            "the retrieved resume chunks below—do NOT invent skills, tools, experience, or metrics.\n\n"
+            "Return a JSON object with the following fields:\n"
+            "- match_score: integer from 0 to 100 representing ATS & role fit\n"
+            "- match_summary: 2-3 sentence executive summary of candidate fit\n"
+            "- strengths: list of objects, each with 'point' (the strength), 'chunk_id' (e.g. chunk_001), 'supporting_evidence' (exact quote from chunk), 'related_job_requirement', 'evidence_confidence' ('high'|'medium'|'low'), and 'validation_status' ('verified'|'partially_verified')\n"
+            "- gaps: list of objects, each with 'point' (missing requirement), 'job_requirement', and 'supporting_evidence'\n"
+            "- why_this_matches: list of strings explaining alignment\n"
+            "- recommendations: list of objects, each with 'recommendation' (improvement action), 'chunk_id', 'supporting_evidence', and 'related_job_requirement'\n"
+            "- resume_improvements: list of recommendation strings\n"
+            "- things_to_consider: list of advisory strings\n"
+            "- evidence_status: 'verified' | 'partially_verified' | 'unverified'\n\n"
             f"### Live Web & Risk Context:\n{web_verification}\n\n"
             f"### Top Retrieved Resume Chunks:\n{grounded_context}\n\n"
             f"### Target Job Description:\n{job_text[:2500]}"
@@ -599,7 +621,11 @@ def build_jobshield_graph(
                     f"matcher_attempt_{attempts} ({model_name}): {_safe_error_message(exc)}"
                 )
                 try:
-                    plain_res = llm_client.invoke(prompt)
+                    if hasattr(llm_client, "bind"):
+                        json_llm = llm_client.bind(response_format={"type": "json_object"})
+                        plain_res = json_llm.invoke(prompt)
+                    else:
+                        plain_res = llm_client.invoke(prompt)
                     matcher_usage = extract_provider_token_usage(plain_res)
                     parsed = _extract_json_dict(
                         str(getattr(plain_res, "content", plain_res))
@@ -776,12 +802,12 @@ def build_jobshield_graph(
         ]
 
         critic_prompt = (
-            "You are a Grounding Critic. Review the draft match evaluation and correct ALL unsupported claims "
+            "You are a Grounding Critic. Return ONLY a valid JSON object. Review the draft match evaluation and correct ALL unsupported claims "
             "across match_summary, strengths, why_this_matches, and recommendations so every claim is grounded "
             "100% in the retrieved resume chunks below (zero fabricated tools, metrics, or numbers). "
             "Each strength and recommendation MUST reference a valid chunk_id, quote supporting_evidence from that chunk, "
             "and state the related_job_requirement.\n"
-            'Return ONLY valid JSON matching {"match_summary": "...", "strengths": [...], '
+            'Return ONLY a valid JSON object matching {"match_summary": "...", "strengths": [...], '
             '"why_this_matches": ["..."], "recommendations": [{"recommendation": "...", '
             '"supporting_evidence": "...", "chunk_id": "chunk_001", "related_job_requirement": "..."}]} '
             "with no markdown tables, headings, or extra prose.\n\n"
@@ -805,7 +831,11 @@ def build_jobshield_graph(
                 elif isinstance(raw_critic, dict):
                     critic_model_out = _CriticOutput.model_validate(raw_critic)
             except Exception:
-                res = fast_llm.invoke(critic_prompt)
+                if hasattr(fast_llm, "bind"):
+                    json_llm = fast_llm.bind(response_format={"type": "json_object"})
+                    res = json_llm.invoke(critic_prompt)
+                else:
+                    res = fast_llm.invoke(critic_prompt)
                 critic_usage = extract_provider_token_usage(res)
                 content = str(getattr(res, "content", res) or "").strip()
                 parsed = _extract_json_dict(content)

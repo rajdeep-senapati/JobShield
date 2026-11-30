@@ -197,3 +197,7 @@ __pycache__/
 
 # Local project revision guide
 docs/JobShield_Project_Guide.pdf
+
+# Agent skills
+.agents/
+skills-lock.json
